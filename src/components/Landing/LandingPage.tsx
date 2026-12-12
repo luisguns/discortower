@@ -1,4 +1,5 @@
 import { WINDOWS_STORE_PRODUCT_URL } from '../../services/downloads'
+import { runningAppVersion } from '../../services/version'
 import { BrandMark } from '../ui/BrandMark'
 import { Icon } from '../ui/Icon'
 
@@ -75,7 +76,7 @@ export const LandingPage = ({ onEnter }: LandingPageProps) => (
     </section>
 
     <footer className="landing-footer">
-      <div className="landing-brand"><BrandMark /><span><strong>splotys</strong><small>Gunns Dev · 2026</small></span></div>
+      <div className="landing-brand"><BrandMark /><span><strong>splotys</strong><small>Gunns Dev · 2026 · v{runningAppVersion}</small></span></div>
       <p>Comunicação privada para grupos que preferem estar juntos.</p>
       <div><a href="/privacy.html">Privacidade</a><a href="/community-guidelines.html">Diretrizes da comunidade</a><a href="mailto:contato@gunns.dev">Contato</a></div>
     </footer>

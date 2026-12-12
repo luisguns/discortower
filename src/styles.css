@@ -7373,6 +7373,7 @@ svg {
 .channel-home__brand .brand__mark { width: 42px; height: 42px; }
 .channel-home__brand p { margin: 0 0 4px; color: var(--accent); font-size: 8px; font-weight: 700; letter-spacing: 0.19em; }
 .channel-home__brand strong { display: block; color: #f6f4ff; font-family: "Space Grotesk", Inter, sans-serif; font-size: 22px; letter-spacing: 0.075em; line-height: 1; }
+.channel-home__version { align-self: center; margin-left: auto; padding: 4px 7px; border: 1px solid #32313a; border-radius: 999px; color: #a3a0b3; font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
 
 .channel-home__channel-heading {
   display: flex;
@@ -7884,9 +7885,9 @@ svg {
 .app-settings__toggle input { width: 36px; height: 19px; accent-color: var(--accent); }
 .app-settings__note { margin: 0; padding: 15px 0; color: #656274; font-size: 7px; line-height: 1.6; }
 .app-settings__version { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 14px; margin-top: 18px; padding: 13px 15px; border: 1px solid #32313a; border-radius: 12px; background: rgba(16, 16, 19, .55); color: #777488; }
-.app-settings__version span { font-size: 8px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-.app-settings__version strong { color: #e5e2ec; font-size: 9px; }
-.app-settings__version small { grid-column: 1 / -1; color: #656274; font-size: 7px; }
+.app-settings__version span { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.app-settings__version strong { color: #e5e2ec; font-size: 13px; }
+.app-settings__version small { grid-column: 1 / -1; color: #8b889b; font-size: 10px; }
 
 @media (max-width: 780px) {
   .app-settings__layout { grid-template-columns: 1fr; }
