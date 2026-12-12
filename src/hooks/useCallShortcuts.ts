@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  findShortcutAction,
   isShortcutAction,
   setShortcutBinding,
-  shortcutActions,
-  shortcutFromKeyboardEvent,
 } from '../services/shortcuts'
 import { getShortcutBindings, saveShortcutBindings } from '../storage/preferences'
 import type { ShortcutAction, ShortcutBindings } from '../types'
@@ -64,8 +63,7 @@ export const useCallShortcuts = (handlers: ShortcutHandlers, webEnabled: boolean
         (target instanceof HTMLElement && target.isContentEditable)
       ) return
 
-      const binding = shortcutFromKeyboardEvent(event)
-      const action = shortcutActions.find((candidate) => bindings[candidate] === binding)
+      const action = findShortcutAction(bindings, event)
       if (!action) return
       event.preventDefault()
       handlersRef.current[action]()

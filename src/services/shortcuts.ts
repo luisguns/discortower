@@ -44,6 +44,14 @@ export const shortcutFromKeyboardEvent = (event: KeyboardEvent) => {
   return [...modifiers, key].join('+')
 }
 
+// An unassigned action is stored as ''. Keys that cannot be shortcuts also resolve
+// to '', so they must never be compared against the bindings.
+export const findShortcutAction = (bindings: ShortcutBindings, event: KeyboardEvent) => {
+  const binding = shortcutFromKeyboardEvent(event)
+  if (!binding) return undefined
+  return shortcutActions.find((action) => bindings[action] === binding)
+}
+
 export const formatShortcutBinding = (binding: string) => binding
   .replace('Control', 'Ctrl')
   .replace('Super', 'Win')
