@@ -21,7 +21,10 @@ interface Props {
   onArchiveChannel: (id: string) => Promise<void>; onLogout: () => Promise<void>
   onJoin: (profile: LocalProfile, id: string, channelId?: string) => Promise<boolean>; onProfileChange: (profile: LocalProfile) => Promise<AccountProfile | null>
   onUsernameChange: (username: string) => Promise<AccountProfile | null>
-  initialView?: 'home' | 'channel' | 'friends' | 'profile' | 'settings'
+  initialView?: LobbyView
+  /** Set while a call is running in the corner. */
+  currentCallId: string
+  onReturnToCall: () => void
   activitySharingEnabled: boolean
   activity?: RecognizedActivity
   maxScreenShareQuality: import('../../types').StreamQualityId
@@ -30,7 +33,7 @@ interface Props {
   onRefreshSocial: () => Promise<void>
   onInviteAccepted: (channelId: string) => Promise<void> | void
 }
-type View = 'home' | 'channel' | 'friends' | 'profile' | 'settings'
+export type LobbyView = 'home' | 'channel' | 'friends' | 'profile' | 'settings'
 const roleLabel = (role: AccountProfile['role']) => ({ owner: 'Proprietário', manager: 'Gerente', host: 'Host', member: 'Membro' }[role])
 const greeting = (hour = new Date().getHours()) => hour < 5 ? 'Boa noite' : hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite'
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || '#'
@@ -47,8 +50,8 @@ const ChannelInfoCard = ({ channel, live, onOpen }: { channel: ChannelSummary; l
   </button>
 }
 
-export const LobbyWorkspace = ({ status, connectionError, initialChannelId, initialView, channels, presence, canCreateChannel, maxScreenShareQuality, profile, isAdmin, activity, activitySharingEnabled, onActivitySharingChange, onOpenAdmin, onCreateChannel, channelActions, onArchiveChannel, onLogout, onJoin, onProfileChange, onUsernameChange, social, onRefreshSocial, onInviteAccepted }: Props) => {
-  const [view, setView] = useState<View>(initialView || (initialChannelId ? 'channel' : 'home'))
+export const LobbyWorkspace = ({ status, connectionError, initialChannelId, initialView, channels, presence, canCreateChannel, maxScreenShareQuality, profile, isAdmin, activity, activitySharingEnabled, onActivitySharingChange, onOpenAdmin, onCreateChannel, channelActions, onArchiveChannel, onLogout, onJoin, onProfileChange, onUsernameChange, social, onRefreshSocial, onInviteAccepted, currentCallId, onReturnToCall }: Props) => {
+  const [view, setView] = useState<LobbyView>(initialView || (initialChannelId ? 'channel' : 'home'))
   const [channelId, setChannelId] = useState(initialChannelId)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -75,7 +78,10 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
   useEffect(() => { setMessage('') }, [view, channelId])
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timer) }, [toast])
   useEffect(() => { setProfileName(profile.displayName); setProfileUsername(profile.username || ''); setProfileAvatar(profile.avatarDataUrl); setProfileStyle(normalizeProfileNameStyle(profile.nameStyle)) }, [profile])
-  useEffect(() => { if (!initialView && initialChannelId && channels.some((channel) => channel.id === initialChannelId)) { setChannelId(initialChannelId); setView('channel') } }, [channels, initialChannelId, initialView])
+  // Once per channel: the list refreshes whenever someone joins a call, and that
+  // must not pull the user out of the page they are on.
+  const openedChannelId = useRef('')
+  useEffect(() => { if (!initialView && initialChannelId && openedChannelId.current !== initialChannelId && channels.some((channel) => channel.id === initialChannelId)) { openedChannelId.current = initialChannelId; setChannelId(initialChannelId); setView('channel') } }, [channels, initialChannelId, initialView])
   useEffect(() => {
     if (!selected?.calls?.length) { setSelectedCallId(''); return }
     if (!selected.calls.some((call) => call.id === selectedCallId)) setSelectedCallId(selected.calls[0].id)
@@ -84,7 +90,9 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
   const openChannel = (id: string) => { const channel = channels.find((item) => item.id === id); observe('channels.open', { channel_id: id, available: Boolean(channel) }, channel ? 'info' : 'warn'); setChannelId(id); setSelectedCallId(channel?.calls?.[0]?.id || ''); setView('channel') }
   const create = async (event: FormEvent) => { event.preventDefault(); if (!newName.trim()) return; try { const channel = await onCreateChannel(newName.trim()); setNewName(''); setCreating(false); openChannel(channel.id) } catch { setMessage('Não foi possível criar esse canal.') } }
   const archive = async (target: ChannelSummary) => { if (!window.confirm(`Arquivar ${target.name}?`)) return; try { await onArchiveChannel(target.id); setChannelMenu(null); if (target.id === channelId) { setChannelId(''); setView('home') }; setToast('Canal arquivado.') } catch { setMessage('Não foi possível arquivar esse canal.') } }
+  const acceptInvite = async (id: string) => { await onInviteAccepted(id); setChannelId(id); setView('channel') }
   const join = async (callId = selectedCall?.id) => {
+    if (callId && callId === currentCallId) { onReturnToCall(); return }
     const fields = { call_id: callId, channel_id: selected?.id, operation_id: crypto.randomUUID() }
     if (!selected || !callId) { observe('call.entry.rejected', { ...fields, reason: 'missing_call' }, 'warn'); setMessage('Selecione uma call disponível.'); return }
     const local = { displayName: normalizeDisplayName(profile.displayName), avatarDataUrl: profile.avatarDataUrl, nameStyle: profile.nameStyle }
@@ -125,10 +133,10 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
             <div className="call-preview__overview"><span><Icon name="users" /><strong>{selectedCallPresence?.participantCount || 0}</strong><small>na call</small></span><span><Icon name="screen" /><strong>{selectedCallPresence?.participants.some((participant) => participant.screenSharing) ? 'Ativa' : 'Inativa'}</strong><small>transmissão</small></span><span><Icon name="audio" /><strong>Voz</strong><small>áudio protegido</small></span></div>
             <section className="call-preview__people"><header><div><span>Pessoas nesta call</span><small>Quem entrar aparece aqui em tempo real</small></div><b>{selectedCallPresence?.participants.length || 0}</b></header>{selectedCallPresence?.participants.length ? <div>{selectedCallPresence.participants.map((participant) => <article key={participant.userId || `${participant.displayName}-${participant.joinedAt}`}><ProfileAvatar avatarDataUrl={participant.avatarDataUrl} name={participant.displayName} /><span><StyledProfileName style={participant.nameStyle}>{participant.displayName}</StyledProfileName><small>{participant.activity ? `${participant.activity.kind === 'game' ? 'Jogando' : 'Usando'} ${participant.activity.displayName}` : 'Na call agora'}</small></span>{participant.screenSharing && <em><Icon name="screen" /> Ao vivo</em>}</article>)}</div> : <div className="call-preview__empty-people"><span><Icon name="users" /></span><strong>A sala está silenciosa</strong><small>Seja a primeira pessoa a entrar nesta call.</small></div>}</section>
             {(message || connectionError) && <div className="inline-error channel-home__error"><Icon name="warning" /><span>{message || connectionError}</span></div>}
-            <footer className="call-preview__footer"><div><span className="channel-home__secure-dot" /><span><strong>Conexão protegida</strong><small>Áudio e presença em tempo real</small></span></div><div className="call-preview__actions"><button aria-pressed={startMuted} className={`call-preview__mute${startMuted ? ' is-muted' : ''}`} onClick={() => { const next = !startMuted; setStartMuted(next); saveMicrophoneMuted(next) }} title={startMuted ? 'Você entrará com o microfone mudo' : 'Você entrará com o microfone ativo'} type="button"><Icon name={startMuted ? 'micOff' : 'mic'} /><span>{startMuted ? 'Entrar mudo' : 'Microfone ativo'}</span></button><button className="channel-home__join" disabled={connecting} onClick={() => void join(selectedCall.id)} type="button"><span className="channel-home__join-icon"><Icon name="audio" /></span><span><strong>{connecting ? 'Entrando…' : 'Entrar na call'}</strong><small>{selectedCall.name}</small></span><Icon name="chevron" /></button></div></footer></> : <div className="call-preview__empty"><span><Icon name="audio" /></span><p className="eyebrow">CANAL PRONTO</p><h1>Escolha uma call.</h1><p>As calls deste canal aparecem na coluna ao lado. Quando uma for criada, você poderá ver quem está nela antes de entrar.</p></div>}
+            <footer className="call-preview__footer"><div><span className="channel-home__secure-dot" /><span><strong>Conexão protegida</strong><small>Áudio e presença em tempo real</small></span></div><div className="call-preview__actions">{selectedCall.id !== currentCallId && <button aria-pressed={startMuted} className={`call-preview__mute${startMuted ? ' is-muted' : ''}`} onClick={() => { const next = !startMuted; setStartMuted(next); saveMicrophoneMuted(next) }} title={startMuted ? 'Você entrará com o microfone mudo' : 'Você entrará com o microfone ativo'} type="button"><Icon name={startMuted ? 'micOff' : 'mic'} /><span>{startMuted ? 'Entrar mudo' : 'Microfone ativo'}</span></button>}<button className="channel-home__join" disabled={connecting && selectedCall.id !== currentCallId} onClick={() => void join(selectedCall.id)} type="button"><span className="channel-home__join-icon"><Icon name="audio" /></span><span><strong>{connecting ? 'Entrando…' : selectedCall.id === currentCallId ? 'Voltar para a call' : currentCallId ? 'Trocar para esta call' : 'Entrar na call'}</strong><small>{selectedCall.name}</small></span><Icon name="chevron" /></button></div></footer></> : <div className="call-preview__empty"><span><Icon name="audio" /></span><p className="eyebrow">CANAL PRONTO</p><h1>Escolha uma call.</h1><p>As calls deste canal aparecem na coluna ao lado. Quando uma for criada, você poderá ver quem está nela antes de entrar.</p></div>}
         </section>
       </div>}
-      {view === 'friends' && <FriendsWorkspace channels={channels} initialConversationId={initialView === 'friends' ? social.conversations[0]?.id : undefined} onInviteAccepted={onInviteAccepted} onRefresh={onRefreshSocial} overview={social} profile={profile} />}
+      {view === 'friends' && <FriendsWorkspace channels={channels} initialConversationId={initialView === 'friends' ? social.conversations[0]?.id : undefined} onInviteAccepted={acceptInvite} onRefresh={onRefreshSocial} overview={social} profile={profile} />}
       {view === 'profile' && <div className="profile-studio">
         <header className="profile-studio__header"><div><button onClick={() => setView('home')} type="button"><Icon name="chevron" /> Voltar</button><p className="eyebrow">ESTÚDIO DE IDENTIDADE</p><h1>Faça seu nome ter presença.</h1><p>Monte uma assinatura visual que acompanha você nos canais, chats e calls.</p></div><span><Icon name="layout" /></span></header>
         <form className="profile-studio__layout" onSubmit={(event) => void saveProfile(event)}>

@@ -166,6 +166,8 @@ interface ScreenShareStageProps {
   deafened: boolean
   screenOutputId: string
   galleryLayout: GalleryLayoutMode
+  /** Only the stream itself, for the small window in the corner. */
+  minimized?: boolean
   onParticipantMenu: (participantId: string, point: ContextMenuPoint) => void
   theater: boolean
   onTheaterToggle: () => void
@@ -179,6 +181,7 @@ export const ScreenShareStage = ({
   deafened,
   screenOutputId,
   galleryLayout,
+  minimized = false,
   onParticipantMenu,
   theater,
   onTheaterToggle,
@@ -425,7 +428,7 @@ export const ScreenShareStage = ({
   })
 
   if (!selectedLive) {
-    return (
+    return minimized ? null : (
       <ParticipantGallery
         activeSpeakerIds={activeSpeakerIds}
         layoutMode={galleryLayout}
@@ -598,12 +601,12 @@ export const ScreenShareStage = ({
           )}
         </div>
 
-        <ParticipantGallery
+        {!minimized && <ParticipantGallery
           activeSpeakerIds={activeSpeakerIds}
           compact
           onParticipantMenu={onParticipantMenu}
           participants={participants}
-        />
+        />}
       </div>
     </section>
   )

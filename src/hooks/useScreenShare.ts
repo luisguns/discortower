@@ -128,13 +128,17 @@ export const useScreenShare = (room: Room, defaultQuality: StreamQualityId) => {
           frameRate: { ideal: preset.encoding.maxFramerate, max: preset.encoding.maxFramerate },
         },
         resolution: preset.resolution,
-        contentHint: quality === '1080p60' ? 'motion' : 'detail',
+        // Games first: keeps frames flowing when the encoder is under pressure.
+        contentHint: 'motion',
         surfaceSwitching: 'include',
         systemAudio: 'include',
         selfBrowserSurface: 'exclude',
       },
       {
         screenShareEncoding: preset.encoding,
+        // The default 1 Mbps start left viewers on a blurry layer for ~9 seconds.
+        // Only a first guess: congestion control still lowers it on slow uploads.
+        startBitrateKbps: Math.min(6_000, Math.max(3_000, Math.round(preset.encoding.maxBitrate * 0.9 / 1_000))),
         audioPreset: AudioPresets.musicHighQualityStereo,
         dtx: false,
         forceStereo: true,

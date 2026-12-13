@@ -7,6 +7,7 @@ import { useAppUpdater } from '../../hooks/useAppUpdater'
 import { useCallShortcuts } from '../../hooks/useCallShortcuts'
 import { useDesktopGameOverlay } from '../../hooks/useDesktopGameOverlay'
 import { useDesktopPerformanceMode } from '../../hooks/useDesktopPerformanceMode'
+import { useMiniWindow } from '../../hooks/useMiniWindow'
 import { useMicrophoneMonitor } from '../../hooks/useMicrophoneMonitor'
 import { useRoomSnapshot } from '../../hooks/useRoomSnapshot'
 import { microphoneCaptureOptions, useMicrophoneProcessing } from '../../hooks/useMicrophoneProcessing'
@@ -45,6 +46,7 @@ import { ScreenShareMenu } from '../ScreenShare/ScreenShareMenu'
 import { ScreenShareStage } from '../ScreenShare/ScreenShareStage'
 import { SettingsModal } from '../Settings/SettingsModal'
 import { BrandMark } from '../ui/BrandMark'
+import { CallMiniBar } from './CallMiniBar'
 import { CallMoreMenu } from './CallMoreMenu'
 import { ActionMenuItem } from '../ui/ActionMenu'
 import { Icon, type IconName } from '../ui/Icon'
@@ -67,6 +69,10 @@ interface CallScreenProps {
   microphoneError: string
   microphoneStarting: boolean
   onMicrophoneErrorChange: (message: string) => void
+  /** The call runs in a small window while the rest of the app is in use. */
+  minimized?: boolean
+  onMinimize?: () => void
+  onRestore?: () => void
   onLeave: () => Promise<void>
   onLogout: () => Promise<void>
   sidebarVisible?: boolean
@@ -167,6 +173,9 @@ export const CallScreen = ({
   microphoneError,
   microphoneStarting,
   onMicrophoneErrorChange,
+  minimized = false,
+  onMinimize,
+  onRestore,
   onLeave,
   onLogout,
   sidebarVisible = true,
@@ -209,6 +218,8 @@ export const CallScreen = ({
   const [theater, setTheater] = useState(false)
   const beforeTheater = useRef({ sidebar: false, participants: false })
   const [chatOpen, setChatOpen] = useState(false)
+  const chatVisible = chatOpen && !minimized
+  const mini = useMiniWindow(minimized)
   const [unreadMessages, setUnreadMessages] = useState(0)
   const lastSeenMessageId = useRef('')
   const [participantMenu, setParticipantMenu] = useState<{
@@ -305,11 +316,23 @@ export const CallScreen = ({
       ? chat.messages.findIndex((message) => message.id === lastSeenMessageId.current)
       : -1
     const added = chat.messages.slice(previousIndex + 1)
-    if (!chatOpen) {
+    if (!chatVisible) {
       setUnreadMessages((current) => current + added.filter((message) => !message.isLocal).length)
     }
     lastSeenMessageId.current = chat.messages.at(-1)?.id ?? ''
-  }, [chat.messages, chatOpen])
+  }, [chat.messages, chatVisible])
+
+  useEffect(() => { if (chatVisible) setUnreadMessages(0) }, [chatVisible])
+
+  // Anything open belongs to the full screen; it would float over the next page.
+  useEffect(() => {
+    if (!minimized) return
+    setParticipantMenu(null)
+    setLayoutMenuPoint(null)
+    setShareMenu(null)
+    setMorePoint(null)
+    setSettingsOpen(false)
+  }, [minimized])
 
   useEffect(() => {
     const handlePlayback = (playing: boolean) => setAudioBlocked(!playing)
@@ -503,7 +526,12 @@ export const CallScreen = ({
     : undefined
 
   return (
-    <main className={`call-shell ${chatOpen ? 'call-shell--chat-open' : ''} ${participantsOpen ? 'call-shell--participants-open' : ''} ${theater ? 'call-shell--theater' : ''}`} onContextMenu={handleCallContextMenu}>
+    <main
+      aria-label={minimized ? 'Call em miniatura' : undefined}
+      className={minimized ? `call-shell call-mini call-mini--${mini.corner}` : `call-shell ${chatOpen ? 'call-shell--chat-open' : ''} ${participantsOpen ? 'call-shell--participants-open' : ''} ${theater ? 'call-shell--theater' : ''}`}
+      onContextMenu={handleCallContextMenu}
+      {...mini.handlers}
+    >
       <header className="call-header">
         <div className="call-header__room">
           {onToggleSidebar && (
@@ -553,6 +581,17 @@ export const CallScreen = ({
               type="button"
             >
               <Icon name="layout" />
+            </button>
+          )}
+          {onMinimize && (
+            <button
+              aria-label="Minimizar call"
+              className="header-button"
+              data-tip="Minimizar call"
+              onClick={onMinimize}
+              type="button"
+            >
+              <Icon name="pip" />
             </button>
           )}
           {onToggleFullscreen && (
@@ -620,6 +659,7 @@ export const CallScreen = ({
           deafened={deafened}
           galleryLayout={galleryLayout}
           lives={snapshot.lives}
+          minimized={minimized}
           onCallMenu={openCallMenu}
           onParticipantMenu={openParticipantMenu}
           onTheaterToggle={() => changeTheater(!theater)}
@@ -628,6 +668,19 @@ export const CallScreen = ({
           theater={theater}
         />
       </div>
+
+      {minimized && (
+        <CallMiniBar
+          detail={status === 'reconnecting' ? 'Reconectando…' : `${hasLive ? 'Ao vivo · ' : ''}${snapshot.participants.length} na call`}
+          live={hasLive}
+          micDisabled={micBusy || microphoneStarting || status === 'reconnecting'}
+          micEnabled={micEnabled}
+          onLeave={() => void leaveCall()}
+          onMicrophoneToggle={() => void toggleMicrophone()}
+          onReturn={() => onRestore?.()}
+          title={roomCode}
+        />
+      )}
 
       {participantsOpen && (
         <button
@@ -643,7 +696,7 @@ export const CallScreen = ({
         localAvatarDataUrl={localAvatarDataUrl}
         onClose={() => setParticipantsOpen(false)}
         onParticipantMenu={openParticipantMenu}
-        open={participantsOpen}
+        open={participantsOpen && !minimized}
         participants={snapshot.participants}
         remoteVoices={snapshot.remoteVoices}
         room={room}
@@ -691,7 +744,7 @@ export const CallScreen = ({
           onDone={setDoneNotice}
           point={channelMenu.point}
           social={social}
-          subtitle={menuChannel.id === channelId ? 'Você está neste canal' : 'Saia da call para entrar neste canal'}
+          subtitle={menuChannel.id === channelId ? 'Você está neste canal' : 'Você está em outra call'}
         >
           {menuChannel.id === channelId && (
             <>
@@ -745,7 +798,7 @@ export const CallScreen = ({
         onErrorClose={chat.clearError}
         onSendImage={chat.sendImage}
         onSendText={chat.sendText}
-        open={chatOpen}
+        open={chatVisible}
       />
 
       <div className="call-notices" aria-live="polite">

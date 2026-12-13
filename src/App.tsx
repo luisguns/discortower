@@ -9,8 +9,7 @@ import { CallScreen } from './components/Call/CallScreen'
 import { CallSidebar } from './components/Call/CallSidebar'
 import type { ChannelActions } from './components/Channels/ChannelMenu'
 import { LandingPage } from './components/Landing/LandingPage'
-import { LobbyWorkspace as Lobby } from './components/Lobby/LobbyWorkspace'
-import { AppSettingsScreen } from './components/Settings/AppSettingsScreen'
+import { LobbyWorkspace as Lobby, type LobbyView } from './components/Lobby/LobbyWorkspace'
 import { useLiveKitRoom } from './hooks/useLiveKitRoom'
 import { useDesktopActivity } from './hooks/useDesktopActivity'
 import { getChannelIdFromUrl, normalizeDisplayName, replaceChannelIdInCurrentUrl, isStreamQualityAllowed } from './services/livekit'
@@ -33,7 +32,9 @@ function App() {
   const auth = useAuth()
   const liveKit = useLiveKitRoom()
   const [channelId, setChannelId] = useState(getChannelIdFromUrl)
-  const [activeCallId, setActiveCallId] = useState('')
+  const [activeCall, setActiveCall] = useState<{ callId: string; channelId: string } | null>(null)
+  // The call keeps running in a corner while the rest of the app is in use.
+  const [callMinimized, setCallMinimized] = useState(false)
   const [channels, setChannels] = useState<ChannelSummary[]>(() => storeDemo ? storeDemoChannels : [])
   const [presence, setPresence] = useState<ChannelPresence[]>(() => storeDemo ? storeDemoPresence : [])
   const [social, setSocial] = useState<SocialOverview>(() => storeDemo ? storeDemoSocial : emptySocialOverview)
@@ -42,8 +43,7 @@ function App() {
   const [callSidebarVisible, setCallSidebarVisible] = useState(() => window.innerWidth > 900)
   const [callChannelMenu, setCallChannelMenu] = useState<{ channelId: string; point: ContextMenuPoint } | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
-  const [lobbyDestination, setLobbyDestination] = useState<'home' | 'friends' | 'profile' | undefined>(storeDemoInitialView)
-  const [callActivitySettingsOpen, setCallActivitySettingsOpen] = useState(false)
+  const [lobbyDestination, setLobbyDestination] = useState<LobbyView | undefined>(storeDemoInitialView)
   const [desktopInviteToken, setDesktopInviteToken] = useState('')
   const [webChannelInviteReady, setWebChannelInviteReady] = useState(() => !shouldTryDesktopChannelInvite())
   const [inviteCodeOpen, setInviteCodeOpen] = useState(false)
@@ -83,6 +83,7 @@ function App() {
     await reloadChannels()
     setChannelId(nextChannelId)
     setLobbyDestination(undefined)
+    setCallMinimized(true)
     const url = new URL(window.location.href); url.searchParams.delete('invite'); url.searchParams.set('channel', nextChannelId); window.history.replaceState(null, '', url)
   }, [reloadChannels])
 
@@ -216,12 +217,14 @@ function App() {
       JSON.stringify(normalizeProfileNameStyle(profile.nameStyle)) === JSON.stringify(normalizeProfileNameStyle(current!.nameStyle))
     const savedProfile = profileUnchanged ? current : await auth.updateProfile(profile)
     if (!savedProfile) { observe('rtc.join.profile_rejected', { call_id: nextCallId, channel_id: nextChannelId || channelId }, 'warn'); return false }
+    // Only one call at a time: choosing another one switches to it.
+    if (liveKit.room) await liveKit.leave()
+    setCallMinimized(false)
     const connected = await liveKit.join(nextCallId, profile)
     if (connected) {
       setLobbyDestination(undefined)
-      setCallActivitySettingsOpen(false)
       setChannelId(nextChannelId || channelId)
-      setActiveCallId(nextCallId)
+      setActiveCall({ callId: nextCallId, channelId: nextChannelId || channelId })
       replaceChannelIdInCurrentUrl(nextChannelId || channelId)
     }
     return connected
@@ -247,10 +250,6 @@ function App() {
     return <UsernameSetupScreen error={auth.error} onSubmit={async (username) => Boolean(await auth.claimUsername(username))} />
   }
 
-  if (adminOpen && auth.access.isAdmin) {
-    return <AdminPanel currentUser={auth.access.profile} onClose={() => setAdminOpen(false)} onLogout={logout} />
-  }
-
   const channelActions: ChannelActions = {
     createCall: async (id, name) => {
       const call = await createCall(id, name)
@@ -265,26 +264,54 @@ function App() {
   }
 
   const currentUserId = auth.access.userId
-  if (liveKit.room) {
-    return (
-      <div className={`call-app-layout${callSidebarVisible ? '' : ' is-expanded'}`}>
-      {callSidebarVisible && <CallSidebar activity={visibleActivity} activitySharingEnabled={activitySharingEnabled} channels={channels} currentCallId={activeCallId || presence.find((item) => item.channelId === channelId)?.calls.find((call) => call.participants.some((participant) => participant.userId === currentUserId))?.callId || ''} currentChannelId={channelId} onChannelMenu={(id, point) => setCallChannelMenu({ channelId: id, point })} onOpenProfile={() => { setLobbyDestination('profile'); setActiveCallId(''); void liveKit.leave() }} onSettingsToggle={() => setCallActivitySettingsOpen((value) => !value)} presence={presence.find((item) => item.channelId === channelId)} profile={auth.access.profile} settingsOpen={callActivitySettingsOpen} />}
+  const callChannelId = activeCall?.channelId || channelId
+  const callPresence = presence.find((item) => item.channelId === callChannelId)
+  const currentCallId = liveKit.room
+    ? activeCall?.callId || callPresence?.calls.find((call) => call.participants.some((participant) => participant.userId === currentUserId))?.callId || ''
+    : ''
+
+  const minimizeCall = (destination: LobbyView, nextChannelId?: string) => {
+    observe('call.minimized', { destination })
+    if (nextChannelId) setChannelId(nextChannelId)
+    setLobbyDestination(destination)
+    setCallChannelMenu(null)
+    setCallMinimized(true)
+  }
+
+  const returnToCall = () => {
+    observe('call.restored')
+    setAdminOpen(false)
+    setLobbyDestination(undefined)
+    setChannelId(callChannelId)
+    setCallMinimized(false)
+  }
+
+  // Both states render the same CallScreen instance: moving it to the corner must
+  // not restart the video, the audio or a screen share.
+  return (
+    <>
+    {liveKit.room && (
+      <div className={`call-app-layout${callMinimized ? ' is-mini' : callSidebarVisible ? '' : ' is-expanded'}`}>
+      {!callMinimized && callSidebarVisible && <CallSidebar activity={visibleActivity} activitySharingEnabled={activitySharingEnabled} channels={channels} currentCallId={currentCallId} currentChannelId={callChannelId} onChannelMenu={(id, point) => setCallChannelMenu({ channelId: id, point })} onNavigate={minimizeCall} presence={callPresence} profile={auth.access.profile} />}
       <div className="call-app-main">
       <CallScreen
         microphoneError={liveKit.microphoneError}
         microphoneStarting={liveKit.microphoneStarting}
-        onLeave={async () => { await liveKit.leave(); setActiveCallId('') }}
+        minimized={callMinimized}
+        onMinimize={() => minimizeCall('channel')}
+        onRestore={returnToCall}
+        onLeave={async () => { await liveKit.leave(); setActiveCall(null) }}
         onMicrophoneErrorChange={liveKit.setMicrophoneError}
         room={liveKit.room}
         channelActions={channelActions}
-        channelId={channelId}
+        channelId={callChannelId}
         channelMenu={callChannelMenu}
         channels={channels}
         onChannelMenuChange={setCallChannelMenu}
         social={social}
         localAvatarDataUrl={auth.access.profile.avatarDataUrl}
         maxScreenShareQuality={isStreamQualityAllowed(auth.access.capabilities.maxScreenShareQuality, liveKit.screenSharePolicy) ? auth.access.capabilities.maxScreenShareQuality : liveKit.screenSharePolicy}
-        roomCode={channels.find((channel) => channel.id === channelId)?.name || 'Canal'}
+        roomCode={channels.find((channel) => channel.id === callChannelId)?.name || 'Canal'}
         status={liveKit.status}
         onLogout={logout}
         fullscreen={fullscreen}
@@ -292,13 +319,10 @@ function App() {
         onToggleSidebar={() => setCallSidebarVisible((value) => !value)}
         sidebarVisible={callSidebarVisible}
       />
-      {callActivitySettingsOpen && <div className="call-app-settings-overlay"><AppSettingsScreen activitySharingEnabled={activitySharingEnabled} maxScreenShareQuality={isStreamQualityAllowed(auth.access.capabilities.maxScreenShareQuality, liveKit.screenSharePolicy) ? auth.access.capabilities.maxScreenShareQuality : liveKit.screenSharePolicy} onActivitySharingChange={changeActivitySharing} onClose={() => setCallActivitySettingsOpen(false)} /></div>}
       </div>
       </div>
-    )
-  }
-
-  return (
+    )}
+    {(!liveKit.room || callMinimized) && (adminOpen && auth.access.isAdmin ? <AdminPanel currentUser={auth.access.profile} onClose={() => setAdminOpen(false)} onLogout={logout} /> :
     <Lobby
       connectionError={liveKit.error || auth.error}
       channels={channels}
@@ -333,7 +357,10 @@ function App() {
       onRefreshSocial={refreshSocial}
       onInviteAccepted={goToChannel}
       status={liveKit.status}
-    />
+      currentCallId={currentCallId}
+      onReturnToCall={returnToCall}
+    />)}
+    </>
   )
 }
 

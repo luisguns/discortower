@@ -572,7 +572,6 @@
 .call-app-sidebar .channel-home__brand .brand__mark { width: 32px; height: 32px; }
 .call-app-sidebar .channel-home__brand p { display: none; }
 .call-app-sidebar .channel-home__brand strong { font-size: 17px; }
-.call-app-sidebar .channel-home__home-link { display: none; }
 .call-sidebar-channel { margin: 12px 10px 4px; border: 0; border-radius: 12px; background: var(--call-surface); box-shadow: none; }
 .call-sidebar-channel__current { width: 100%; min-height: 60px; grid-template-columns: 40px minmax(0, 1fr) 18px; border-width: 0 0 1px; background: transparent; color: inherit; cursor: pointer; font: inherit; text-align: left; }
 .call-sidebar-channel__current > svg { width: 18px; color: var(--call-soft); }
@@ -681,4 +680,86 @@
   .action-menu__item { min-height: 48px; }
   .action-menu__item kbd { display: none; }
   .action-menu__volume > div:last-child button { height: 42px; }
+}
+
+/* Links out of the call: the call keeps running in the corner. */
+.call-app-sidebar__links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px 10px 0; }
+.call-app-sidebar__links button { display: flex; height: 40px; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 10px; background: var(--call-surface); color: var(--call-soft); cursor: pointer; font: 600 13px/1 "DM Sans", Inter, sans-serif; }
+.call-app-sidebar__links button:hover { background: var(--call-raised); color: var(--call-text); }
+.call-app-sidebar__links svg { width: 16px; height: 16px; }
+
+/* Small window. The wrappers step aside so the page below takes the whole screen. */
+.call-app-layout.is-mini,
+.call-app-layout.is-mini > .call-app-main { display: contents; }
+
+.call-app-layout.is-mini > .call-app-main > .call-mini {
+  --mini-edge: 20px;
+  --mini-bottom: 140px;
+  --mini-top: 84px;
+  position: fixed;
+  z-index: 60;
+  display: block;
+  width: 340px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid rgba(124, 140, 255, .38);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--call-surface);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.call-app-layout.is-mini .call-mini.is-dragging { cursor: grabbing; opacity: .92; }
+.call-app-layout.is-mini .call-mini.is-dragging * { cursor: grabbing; }
+.call-mini--top-left, .call-mini--top-right { top: var(--mini-top); }
+.call-mini--bottom-left, .call-mini--bottom-right { bottom: var(--mini-bottom); }
+.call-mini--top-left, .call-mini--bottom-left { left: var(--mini-edge); }
+.call-mini--top-right, .call-mini--bottom-right { right: var(--mini-edge); }
+
+.call-mini > :is(.call-header, .call-dock, .audio-gate, .reconnect-banner, .participant-drawer-backdrop, .participants-panel, .chat-panel),
+.call-mini :is(.stream-player__top, .stream-player__bar, .stream-player__hud, .stream-stage__subscription-state > :is(small, button)) { display: none; }
+.call-shell.call-mini .call-workspace { display: block; width: 100%; height: auto; padding: 0; }
+.call-shell.call-mini .stream-stage { display: block; height: auto; aspect-ratio: 16 / 9; }
+.call-shell.call-mini .stream-stage__content { display: block; height: 100%; }
+.call-shell.call-mini .stream-stage__video { width: 100%; height: 100%; border-radius: 0; }
+.call-shell.call-mini .stream-stage__video video { width: 100%; height: 100%; object-fit: contain; }
+
+.call-mini__open { position: absolute; z-index: 5; top: 0; right: 0; left: 0; display: grid; place-items: center; padding: 0; border: 0; aspect-ratio: 16 / 9; background: transparent; color: #fff; cursor: inherit; }
+.call-mini__open span { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; background: rgba(10, 11, 18, .82); font: 600 13px/1 "DM Sans", Inter, sans-serif; opacity: 0; transition: opacity 120ms ease; }
+.call-mini__open svg { width: 16px; height: 16px; }
+.call-mini__open:focus-visible span { opacity: 1; }
+.call-shell .call-mini__open:focus-visible { outline-offset: -3px; }
+@media (hover: hover) { .call-mini__open:hover span { opacity: 1; } }
+
+.call-mini__bar { display: flex; align-items: center; gap: 6px; padding: 8px; }
+.call-mini__bar button { display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: 10px; background: var(--call-raised); color: var(--call-text); cursor: pointer; }
+.call-mini__bar button:hover { background: #272a3f; }
+.call-mini__bar button:disabled { cursor: default; opacity: .5; }
+.call-mini__bar button svg { width: 18px; height: 18px; }
+.call-mini__bar .is-muted { background: rgba(255, 95, 109, .16); color: #ff9aa2; }
+.call-mini__bar .is-danger { background: #d92f46; color: #fff; }
+.call-mini__bar .is-danger:hover { background: #ee4159; }
+.call-mini__bar .call-mini__title { display: grid; width: auto; min-width: 0; flex: 1; justify-items: start; gap: 4px; padding: 0 8px; background: transparent; text-align: left; }
+.call-mini__bar .call-mini__title:hover { background: var(--call-hover); }
+.call-mini__title :is(strong, small) { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.call-mini__title strong { font: 600 14px/1.1 "DM Sans", Inter, sans-serif; }
+.call-mini__title small { color: var(--call-soft); font-size: 12px; line-height: 1.1; }
+.call-mini__title i { display: inline-block; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: #58d68d; }
+.call-mini__title .is-live i { background: #e5394f; }
+
+/* Warnings about the call still have to be readable from other pages. */
+.call-shell.call-mini .call-notices { position: static; width: auto; max-width: none; padding: 0 8px; }
+.call-shell.call-mini .notice { width: 100%; margin-bottom: 8px; }
+.call-app-layout.is-mini ~ .channel-home .app-toast { top: 24px; bottom: auto; }
+
+@media (max-width: 720px) {
+  .call-app-layout.is-mini > .call-app-main > .call-mini { --mini-edge: 12px; --mini-top: 66px; width: min(264px, calc(100vw - 24px)); }
+}
+
+/* The left corners start after the channel list, which stays usable. */
+@media (min-width: 1001px) {
+  .call-app-layout.is-mini .call-mini:is(.call-mini--top-left, .call-mini--bottom-left) { left: 328px; }
 }

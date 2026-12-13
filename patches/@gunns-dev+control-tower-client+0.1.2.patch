@@ -1,8 +1,20 @@
+diff --git a/node_modules/@gunns-dev/control-tower-client/dist/participant.d.ts b/node_modules/@gunns-dev/control-tower-client/dist/participant.d.ts
+index 39fe2de..1b8d70b 100644
+--- a/node_modules/@gunns-dev/control-tower-client/dist/participant.d.ts
++++ b/node_modules/@gunns-dev/control-tower-client/dist/participant.d.ts
+@@ -19,6 +19,7 @@ export interface ProduceCallback {
+ export interface ScreenSharePublishOptions {
+     simulcast?: boolean;
+     screenShareEncoding?: ScreenShareEncoding;
++    startBitrateKbps?: number;
+     audioPreset?: AudioPreset;
+     dtx?: boolean;
+     forceStereo?: boolean;
 diff --git a/node_modules/@gunns-dev/control-tower-client/dist/participant.js b/node_modules/@gunns-dev/control-tower-client/dist/participant.js
-index 5d86adc..16754ce 100644
+index 5d86adc..122129e 100644
 --- a/node_modules/@gunns-dev/control-tower-client/dist/participant.js
 +++ b/node_modules/@gunns-dev/control-tower-client/dist/participant.js
-@@ -278,24 +278,51 @@ export class LocalParticipant extends Participant {
+@@ -278,24 +278,54 @@ export class LocalParticipant extends Participant {
          const mediaTrack = stream.getVideoTracks()[0];
          return this._publishVideo(mediaTrack, Track.Source.Camera);
      }
@@ -50,8 +62,11 @@ index 5d86adc..16754ce 100644
 +                if (generation === this._screenShareGeneration)
 +                    void this.setScreenShareEnabled(false).catch(() => {});
 +            }, { once: true });
++            // Browsers ignore this inside getDisplayMedia constraints; it only works on the track.
++            if (captureOptions?.contentHint) videoTrack.contentHint = captureOptions.contentHint;
 +            const localVideo = await this._publishVideo(videoTrack, Track.Source.ScreenShare,
-+                this._screenEncodings(publishOptions.screenShareEncoding, publishOptions.simulcast ?? false));
++                this._screenEncodings(publishOptions.screenShareEncoding, publishOptions.simulcast ?? false),
++                publishOptions.startBitrateKbps ? { videoGoogleStartBitrate: publishOptions.startBitrateKbps } : undefined);
 +            assertActive();
 +            if (videoTrack.readyState === 'ended') throw new Error('Screen capture ended');
 +            const audioTrack = stream.getAudioTracks()[0];
@@ -66,7 +81,23 @@ index 5d86adc..16754ce 100644
      }
      /**
       * @internal
-@@ -595,6 +622,19 @@ export class LocalParticipant extends Participant {
+@@ -485,13 +515,14 @@ export class LocalParticipant extends Participant {
+         this._muteQueue = pending.catch(() => { });
+         return pending;
+     }
+-    async _publishVideo(mediaTrack, source, encodings) {
++    async _publishVideo(mediaTrack, source, encodings, codecOptions) {
+         if (!this._sendTransport)
+             throw new Error('Send transport not initialized');
+         const settings = mediaTrack.getSettings();
+         const producer = await this._produce({
+             track: mediaTrack,
+             encodings,
++            codecOptions,
+             appData: {
+                 source,
+                 dynacast: this._dynacast,
+@@ -595,6 +626,19 @@ export class LocalParticipant extends Participant {
          })
              .catch((error) => console.warn('Video demand update failed', error));
      }
