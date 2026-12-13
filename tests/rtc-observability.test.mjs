@@ -8,12 +8,15 @@ test('RTC observers are idempotent and release their timer and listeners', async
   const events = [], timers = new Set()
   const conditionSource = stripTypeScriptTypes(await readFile(new URL('../src/services/diagnosticState.ts', import.meta.url), 'utf8'))
   const { createConditionMonitor } = await import(`data:text/javascript;base64,${Buffer.from(conditionSource).toString('base64')}`)
-  const deps = { RoomEvent, Track, createConditionMonitor, getCallContext: () => ({ call_id: 'call-a' }), observe: (...args) => events.push(args), reportFailure: (...args) => events.push(args) }
+  const healthSource = stripTypeScriptTypes(await readFile(new URL('../src/services/streamHealth.ts', import.meta.url), 'utf8'))
+  const { createStreamHealth } = await import(`data:text/javascript;base64,${Buffer.from(healthSource).toString('base64')}`)
+  const deps = { RoomEvent, Track, createConditionMonitor, createStreamHealth, getCallContext: () => ({ call_id: 'call-a' }), observe: (...args) => events.push(args), reportFailure: (...args) => events.push(args) }
   globalThis.__rtcObservabilityFixture = deps
   t.after(() => delete globalThis.__rtcObservabilityFixture)
   const source = stripTypeScriptTypes(await readFile(new URL('../src/services/rtcObservability.ts', import.meta.url), 'utf8'))
     .replace(/import\s+\{[^}]*\}\s+from\s+['"][^'"]+['"]/g, match => match.includes('control-tower')
       ? 'const { RoomEvent, Track } = globalThis.__rtcObservabilityFixture'
+      : match.includes('streamHealth') ? 'const { createStreamHealth } = globalThis.__rtcObservabilityFixture'
       : match.includes('diagnosticState') ? 'const { createConditionMonitor } = globalThis.__rtcObservabilityFixture'
       : 'const { observe, reportFailure, getCallContext } = globalThis.__rtcObservabilityFixture')
   const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)

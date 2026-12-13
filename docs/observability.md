@@ -30,6 +30,33 @@ no main e no renderer (mesma versão do SDK base). O servidor RTC envia logs
 estruturados ao mesmo projeto. A DSN no repositório é pública e só permite ingestão.
 Nenhum token administrativo Sentry é necessário para executar ou compilar.
 
+## Travadas na transmissão — 0.8.10
+
+O cliente compara os contadores WebRTC a cada 5s. O servidor amostra cada vídeo a
+cada 15s. Os eventos usam o mesmo identificador: `publication_id` no cliente é
+igual a `producerId` no servidor.
+
+1. Filtre `message:stream.freeze` no horário da reclamação e leia `cause`:
+   - `fewer_frames_from_publisher`: chegou menos vídeo; siga para o passo 2.
+   - `download_loss` / `download_latency`: internet de quem assiste.
+   - `decoder` / `page_blocked`: computador de quem assiste.
+   - `background`: aba em segundo plano. `short_gap`: pausa curta sem causa local.
+2. Com o `publication_id`, procure `stream.send.degraded` de quem transmite:
+   - `cpu` / `encoder_behind`: computador não acompanha (veja `cpu_pressure`,
+     `encode_load_percent`, `encoder` e `hardware_encoder`).
+   - `upload_bandwidth` / `upload_network`: internet de quem transmite.
+   - `capture_slow_or_static`: a captura entregou poucos quadros. Pode ser tela
+     parada; por isso é informativo, não aviso.
+3. No servidor, `media_degraded` separa `publisher_loss`, `publisher_latency`,
+   `publisher_no_media`, `viewer_loss`, `viewer_latency`, `viewer_lower_layer`,
+   `server_socket_drops` e `server_event_loop`. `viewer_layer_changed` registra
+   trocas de qualidade, que podem aparecer como um salto.
+
+Várias causas simultâneas são unidas por `-`. São indícios medidos, não prova
+única. `stream.send`, `stream.receive`, `media_publisher`, `media_viewer` e
+`media_server` trazem amostras normais para comparação. Endereços nunca são
+enviados: só o tipo de caminho (`path_type`, `protocol`, `relay_protocol`).
+
 ## Localizar uma falha
 
 1. Em Issues, filtre `origin:WEB` ou `origin:DESKTOP` e a release `splotys@0.8.4`.

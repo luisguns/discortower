@@ -1,6 +1,53 @@
 import { RoomEvent, Track, type Room } from '@gunns-dev/control-tower-client'
 import { observe, reportFailure, getCallContext } from './observability'
 import { createConditionMonitor } from './diagnosticState'
+import { createStreamHealth, type StreamContext } from './streamHealth'
+
+type PressureObserverConstructor = new (callback: (records: Array<{ state: string }>) => void) => {
+  observe: (source: 'cpu', options?: { sampleInterval: number }) => Promise<void>
+  disconnect: () => void
+}
+
+// Games compete with the encoder, so record how loaded the computer is.
+function observeComputer() {
+  let cpuPressure: string | undefined, blockedMs = 0
+  let pressure: InstanceType<PressureObserverConstructor> | undefined, tasks: PerformanceObserver | undefined
+  try {
+    const Pressure = (globalThis as { PressureObserver?: PressureObserverConstructor }).PressureObserver
+    if (Pressure) {
+      pressure = new Pressure((records) => { cpuPressure = records.at(-1)?.state })
+      void pressure.observe('cpu', { sampleInterval: 5000 }).catch(() => undefined)
+    }
+  } catch { /* Optional browser API. */ }
+  try {
+    if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+      tasks = new PerformanceObserver((list) => { for (const entry of list.getEntries()) blockedMs += entry.duration })
+      tasks.observe({ type: 'longtask' })
+    }
+  } catch { /* Optional browser API. */ }
+  return {
+    read() { const value = { cpuPressure, mainThreadBlockedMs: blockedMs }; blockedMs = 0; return value },
+    stop() { try { pressure?.disconnect(); tasks?.disconnect() } catch { /* Already stopped. */ } },
+  }
+}
+
+function streamTracks(room: Room) {
+  const tracks: StreamContext['tracks'] = new Map()
+  for (const source of [Track.Source.ScreenShare, Track.Source.Camera]) {
+    const local = room.localParticipant.getTrackPublication(source)
+    const captured = local?.track?.mediaStreamTrack
+    if (local && captured) {
+      const settings = captured.getSettings?.()
+      tracks.set(captured.id, { publication_id: local.trackSid, source, target_fps: settings?.frameRate, surface: settings?.displaySurface })
+    }
+    for (const participant of room.remoteParticipants.values()) {
+      const remote = participant.getTrackPublication(source)
+      const media = remote?.track?.mediaStreamTrack
+      if (remote?.isDesired && !remote.isMuted && media) tracks.set(media.id, { publication_id: remote.trackSid, source })
+    }
+  }
+  return tracks
+}
 
 const observedRooms = new WeakMap<Room, () => void>()
 export function observeRoom(room: Room) {
@@ -10,6 +57,8 @@ export function observeRoom(room: Room) {
   const context = getCallContext()
   const emit: typeof observe = (event, fields, level) => observe(event, { ...context, ...fields }, level)
   const conditions = createConditionMonitor(emit)
+  const streams = createStreamHealth(emit), computer = observeComputer()
+  let streamsBusy = false
   let previousState = room.state, lastStats = 0
   let transitions: number[] = []
   // Both SDKs expose these as strings; failures may not change connection state.
@@ -76,6 +125,16 @@ export function observeRoom(room: Room) {
     }
     conditions.retain(keys)
   }
+  const sampleStreams = async () => {
+    // The LiveKit fallback has no equivalent; rtc.health still covers it.
+    if (streamsBusy || stopped || typeof room.getTransportStats !== 'function') return
+    streamsBusy = true
+    try {
+      const reports = await room.getTransportStats()
+      if (!stopped) streams.sample(reports, { tracks: streamTracks(room), hidden: document.hidden, ...computer.read() })
+    } catch { /* A transport can close while being read; the next sample continues. */
+    } finally { streamsBusy = false }
+  }
   const sample = async () => {
     if (busy || stopped) return
     busy = true
@@ -83,7 +142,9 @@ export function observeRoom(room: Room) {
       const stats = typeof room.getAudioDiagnostics === 'function' ? await room.getAudioDiagnostics() : undefined
       if (stopped) return
       const publication = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)
-      const video = Array.isArray(stats?.video) ? stats.video as Array<Record<string, unknown>> : []
+      // Rows without frames are bandwidth probes; counting their loss hid the real value.
+      const video = (Array.isArray(stats?.video) ? stats.video as Array<Record<string, unknown>> : [])
+        .filter(row => row.type !== 'inbound-rtp' || row.framesDecoded || row.frameWidth)
       const sum = (key: string) => video.reduce((total, row) => total + (typeof row[key] === 'number' ? row[key] as number : 0), 0)
       emit('rtc.health', { state: room.state, peers: room.remoteParticipants.size,
         sharing: room.localParticipant.isScreenShareEnabled,
@@ -101,12 +162,14 @@ export function observeRoom(room: Room) {
   const timer = window.setInterval(() => {
     if (stopped) return
     try { inspect() } catch (error) { reportFailure('rtc.inspect', error, context) }
+    void sampleStreams()
     if (performance.now() - lastStats >= 15_000) { lastStats = performance.now(); void sample() }
   }, 5000)
   observedRooms.set(room, () => {
     stopped = true
     clearInterval(timer)
     conditions.clear()
+    computer.stop()
     for (const [event, listener] of listeners) room.off(event, listener)
     observedRooms.delete(room)
   })
