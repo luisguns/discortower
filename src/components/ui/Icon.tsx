@@ -2,6 +2,7 @@ import type { SVGProps } from 'react'
 
 export type IconName =
   | 'audio'
+  | 'back'
   | 'camera'
   | 'cameraOff'
   | 'chat'
@@ -19,14 +20,19 @@ export type IconName =
   | 'keyboard'
   | 'layout'
   | 'leave'
+  | 'logout'
   | 'mic'
   | 'micOff'
+  | 'more'
   | 'pip'
   | 'popout'
   | 'refresh'
   | 'screen'
   | 'send'
   | 'settings'
+  | 'sidebar'
+  | 'theater'
+  | 'userPlus'
   | 'users'
   | 'warning'
   | 'volumeOff'
@@ -44,6 +50,7 @@ const paths: Record<IconName, React.ReactNode> = {
       <path d="M18 6a8.5 8.5 0 0 1 0 12" />
     </>
   ),
+  back: <path d="m15 18-6-6 6-6" />,
   camera: (
     <>
       <path d="m16 10 4.6-2.7a.9.9 0 0 1 1.4.8v7.8a.9.9 0 0 1-1.4.8L16 14" />
@@ -159,9 +166,16 @@ const paths: Record<IconName, React.ReactNode> = {
     </>
   ),
   leave: (
+    <path
+      d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.6A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"
+      transform="rotate(135 12 12)"
+    />
+  ),
+  logout: (
     <>
-      <path d="M10 8a6 6 0 0 1 8 0" />
-      <path d="M6 10.5c-.9.9-1.5 2-1.8 3.2-.2.8.2 1.6.9 2l2 1.1c.8.4 1.7.1 2.1-.7l.8-1.6a10 10 0 0 1 4 0l.8 1.6c.4.8 1.3 1.1 2.1.7l2-1.1c.7-.4 1.1-1.2.9-2A9.6 9.6 0 0 0 18 10.5" />
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
     </>
   ),
   mic: (
@@ -181,6 +195,13 @@ const paths: Record<IconName, React.ReactNode> = {
       <path d="M12 18v3" />
       <path d="M8 21h8" />
       <path d="m3 3 18 18" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
     </>
   ),
   pip: (
@@ -221,6 +242,27 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" />
+    </>
+  ),
+  sidebar: (
+    <>
+      <rect width="18" height="16" x="3" y="4" rx="2" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  theater: (
+    <>
+      <rect width="20" height="12" x="2" y="6" rx="2" />
+      <path d="m7 10-2 2 2 2" />
+      <path d="m17 10 2 2-2 2" />
+    </>
+  ),
+  userPlus: (
+    <>
+      <path d="M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="8.5" cy="7" r="4" />
+      <path d="M19 8v6" />
+      <path d="M22 11h-6" />
     </>
   ),
   users: (

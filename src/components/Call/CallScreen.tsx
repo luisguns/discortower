@@ -14,7 +14,8 @@ import { useParticipantProfiles } from '../../hooks/useParticipantProfiles'
 import { useRoomChat } from '../../hooks/useRoomChat'
 import { useScreenShare } from '../../hooks/useScreenShare'
 import { playCallSound, primeCallSounds } from '../../services/callSounds'
-import { createChannelInviteUrl, isStreamQualityAllowed, streamQualityPresets } from '../../services/livekit'
+import { formatShortcutBinding } from '../../services/shortcuts'
+import { isStreamQualityAllowed } from '../../services/livekit'
 import {
   getCallSoundsEnabled,
   getGameOverlayEnabled,
@@ -27,25 +28,39 @@ import {
   saveStreamQuality,
 } from '../../storage/preferences'
 import type {
+  ChannelSummary,
   ConnectionStatus,
   ContextMenuPoint,
   GalleryLayoutMode,
+  SocialOverview,
   StreamQualityId,
 } from '../../types'
+import { ChannelMenu, type ChannelActions, type ChannelMenuPage } from '../Channels/ChannelMenu'
 import { ChatPanel } from '../Chat/ChatPanel'
 import { ParticipantAudioLayer } from '../Participants/ParticipantAudioLayer'
 import { ParticipantContextMenu } from '../Participants/ParticipantContextMenu'
 import { GalleryLayoutMenu } from '../Participants/GalleryLayoutMenu'
 import { ParticipantList } from '../Participants/ParticipantList'
+import { ScreenShareMenu } from '../ScreenShare/ScreenShareMenu'
 import { ScreenShareStage } from '../ScreenShare/ScreenShareStage'
 import { SettingsModal } from '../Settings/SettingsModal'
 import { BrandMark } from '../ui/BrandMark'
+import { CallMoreMenu } from './CallMoreMenu'
+import { ActionMenuItem } from '../ui/ActionMenu'
 import { Icon, type IconName } from '../ui/Icon'
+
+type ChannelMenuTarget = { channelId: string; point: ContextMenuPoint; page?: ChannelMenuPage }
 
 interface CallScreenProps {
   room: Room
   roomCode: string
-  channelId?: string
+  channelId: string
+  channels: ChannelSummary[]
+  social: SocialOverview
+  channelActions: ChannelActions
+  /** Also opened by the channel list, which lives outside this screen. */
+  channelMenu: ChannelMenuTarget | null
+  onChannelMenuChange: (target: ChannelMenuTarget | null) => void
   localAvatarDataUrl?: string
   maxScreenShareQuality?: StreamQualityId
   status: ConnectionStatus
@@ -64,6 +79,8 @@ interface ControlButtonProps {
   icon: IconName
   label: string
   detail: string
+  shortcut?: string
+  expanded?: boolean
   active?: boolean
   muted?: boolean
   danger?: boolean
@@ -76,6 +93,8 @@ const ControlButton = ({
   icon,
   label,
   detail,
+  shortcut,
+  expanded,
   active,
   muted,
   danger,
@@ -84,18 +103,16 @@ const ControlButton = ({
   onClick,
 }: ControlButtonProps) => (
   <button
+    aria-expanded={expanded}
     aria-label={`${label}: ${detail}`}
     className={`call-control ${active ? 'call-control--active' : ''} ${muted ? 'call-control--muted' : ''} ${danger ? 'call-control--danger' : ''} ${error ? 'call-control--error' : ''}`}
+    data-tip={expanded ? undefined : shortcut ? `${detail} · ${formatShortcutBinding(shortcut)}` : detail}
     disabled={disabled}
     onClick={onClick}
-    title={`${label} · ${detail}`}
     type="button"
   >
     <span className="call-control__icon"><Icon name={icon} /></span>
-    <span>
-      <strong>{label}</strong>
-      <small>{detail}</small>
-    </span>
+    <strong>{label}</strong>
   </button>
 )
 
@@ -113,7 +130,7 @@ const Notice = ({
   onClose: () => void
 }) => (
   <div className={`notice ${warning ? 'notice--warning' : ''}`} role={warning ? 'alert' : 'status'}>
-    <Icon name="warning" />
+    <Icon name={warning ? 'warning' : 'check'} />
     <span>{children}</span>
     {actionLabel && onAction && (
       <button className="notice__action" onClick={onAction} type="button">{actionLabel}</button>
@@ -123,6 +140,9 @@ const Notice = ({
     </button>
   </div>
 )
+
+// The side panel only opens by itself when the stream still gets enough room.
+const hasRoomForPanel = () => window.innerWidth >= 1180
 
 const connectionLabel: Record<ConnectionStatus, string> = {
   connecting: 'Conectando',
@@ -136,6 +156,11 @@ export const CallScreen = ({
   room,
   roomCode,
   channelId,
+  channels,
+  social,
+  channelActions,
+  channelMenu,
+  onChannelMenuChange,
   localAvatarDataUrl,
   maxScreenShareQuality = '720p30',
   status,
@@ -174,9 +199,15 @@ export const CallScreen = ({
   const [cameraBusy, setCameraBusy] = useState(false)
   const [cameraError, setCameraError] = useState('')
   const [callLimitNotice, setCallLimitNotice] = useState('')
-  const [copyState, setCopyState] = useState('Copiar link')
+  const [doneNotice, setDoneNotice] = useState('')
+  const [shareMenu, setShareMenu] = useState<{ point: ContextMenuPoint; above?: boolean } | null>(null)
+  const shareRef = useRef<HTMLDivElement>(null)
   const [audioBlocked, setAudioBlocked] = useState(!room.canPlaybackAudio)
-  const [participantsOpen, setParticipantsOpen] = useState(true)
+  const [participantsOpen, setParticipantsOpen] = useState(hasRoomForPanel)
+  const [morePoint, setMorePoint] = useState<ContextMenuPoint | null>(null)
+  const moreRef = useRef<HTMLDivElement>(null)
+  const [theater, setTheater] = useState(false)
+  const beforeTheater = useRef({ sidebar: false, participants: false })
   const [chatOpen, setChatOpen] = useState(false)
   const [unreadMessages, setUnreadMessages] = useState(0)
   const lastSeenMessageId = useRef('')
@@ -189,7 +220,7 @@ export const CallScreen = ({
   const updater = useAppUpdater()
   const micEnabled = room.localParticipant.isMicrophoneEnabled
   const cameraEnabled = room.localParticipant.isCameraEnabled
-  useEffect(() => { setParticipantsOpen(true) }, [room])
+  useEffect(() => { setParticipantsOpen(hasRoomForPanel()) }, [room])
   useDesktopGameOverlay(room, gameOverlayEnabled, avatars, localAvatarDataUrl)
 
   const participantMedia = useMemo(
@@ -368,16 +399,42 @@ export const CallScreen = ({
     })
   }, [])
 
-  const copyRoomCode = async () => {
-    try {
-      await navigator.clipboard.writeText(createChannelInviteUrl(channelId || roomCode))
-      setCopyState('Link copiado')
-      window.setTimeout(() => setCopyState('Copiar link'), 1600)
-    } catch {
-      observe('call.clipboard_unavailable', {}, 'warn')
-      setCopyState('Copie pela barra do navegador')
-    }
+  // The resolution is picked first; without support, start() explains why.
+  const toggleScreenShare = (point: ContextMenuPoint, above = false) => {
+    if (screenShare.isStarting || status === 'reconnecting') return
+    if (screenShare.isSharing) void screenShare.stop()
+    else if (screenShare.isSupported) setShareMenu({ point, above })
+    else void screenShare.start()
   }
+
+  const startScreenShare = (nextQuality: StreamQualityId) => {
+    changeQuality(nextQuality)
+    void screenShare.start(nextQuality)
+  }
+
+  const currentChannel = channels.find((channel) => channel.id === channelId)
+  const menuChannel = channelMenu ? channels.find((channel) => channel.id === channelMenu.channelId) : undefined
+  const openCallMenu = (point: ContextMenuPoint) => onChannelMenuChange({ channelId, point })
+  const closeChannelMenu = () => onChannelMenuChange(null)
+  const runFromMenu = (action: () => void) => () => {
+    closeChannelMenu()
+    action()
+  }
+
+  // Right-click anywhere that has no menu of its own.
+  const handleCallContextMenu = (event: React.MouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement
+    if (event.defaultPrevented || !currentChannel || !event.currentTarget.contains(target)) return
+    if (target.closest('input, textarea, .chat-panel, [role="dialog"]')) return
+    event.preventDefault()
+    openCallMenu({ x: event.clientX, y: event.clientY })
+  }
+
+  useEffect(() => {
+    if (!doneNotice) return
+    const timer = window.setTimeout(() => setDoneNotice(''), 4200)
+    return () => window.clearTimeout(timer)
+  }, [doneNotice])
 
   const enableAudio = async () => {
     try {
@@ -405,6 +462,9 @@ export const CallScreen = ({
     leave: () => void leaveCall(),
   }, !settingsOpen)
 
+  const shortcutHint = (action: keyof typeof shortcuts.bindings) =>
+    shortcuts.bindings[action] ? formatShortcutBinding(shortcuts.bindings[action]) : undefined
+
   const openParticipantMenu = (participantId: string, point: ContextMenuPoint) => {
     setLayoutMenuPoint(null)
     setParticipantMenu({ participantId, point })
@@ -415,6 +475,26 @@ export const CallScreen = ({
     saveGalleryLayout(layout)
   }
 
+  const changeTheater = (next: boolean) => {
+    if (next) {
+      beforeTheater.current = { sidebar: sidebarVisible, participants: participantsOpen }
+      if (sidebarVisible) onToggleSidebar?.()
+      setParticipantsOpen(false)
+      setChatOpen(false)
+    } else {
+      if (beforeTheater.current.sidebar && !sidebarVisible) onToggleSidebar?.()
+      if (!chatOpen) setParticipantsOpen(beforeTheater.current.participants)
+    }
+    setTheater(next)
+  }
+  const hasLive = snapshot.lives.length > 0
+  // Cinema mode ends with the last stream, giving the channels and people back.
+  const leaveTheater = useRef(changeTheater)
+  leaveTheater.current = changeTheater
+  useEffect(() => {
+    if (theater && !hasLive) leaveTheater.current(false)
+  }, [hasLive, theater])
+
   const selectedParticipant = participantMenu
     ? participantMedia.find((participant) => participant.id === participantMenu.participantId)
     : undefined
@@ -423,56 +503,78 @@ export const CallScreen = ({
     : undefined
 
   return (
-    <main className={`call-shell ${chatOpen ? 'call-shell--chat-open' : ''} ${participantsOpen ? 'call-shell--participants-open' : ''}`}>
+    <main className={`call-shell ${chatOpen ? 'call-shell--chat-open' : ''} ${participantsOpen ? 'call-shell--participants-open' : ''} ${theater ? 'call-shell--theater' : ''}`} onContextMenu={handleCallContextMenu}>
       <header className="call-header">
-        <div className="brand brand--compact">
-          <BrandMark />
-          <h1>SPLOTYS</h1>
+        <div className="call-header__room">
+          {onToggleSidebar && (
+            <button
+              aria-label={sidebarVisible ? 'Esconder canais' : 'Mostrar canais'}
+              className="header-button header-button--sidebar"
+              data-tip={sidebarVisible ? 'Esconder canais' : 'Mostrar canais'}
+              onClick={onToggleSidebar}
+              type="button"
+            >
+              <Icon name="sidebar" />
+            </button>
+          )}
+          {!sidebarVisible && <BrandMark />}
+          <div className="call-header__title">
+            <h1>{roomCode}</h1>
+            <p className={`call-status call-status--${status}`}><i /> {connectionLabel[status]}</p>
+          </div>
         </div>
 
-        <div className="room-plate">
-          <strong>{roomCode}</strong>
+        <div className="call-header__actions">
+          {currentChannel && (
+            <button
+              aria-expanded={channelMenu?.page === 'invite'}
+              className="header-button header-button--invite"
+              data-tip="Convidar para o canal"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                onChannelMenuChange({ channelId, page: 'invite', point: { x: rect.right - 300, y: rect.bottom + 8 } })
+              }}
+              type="button"
+            >
+              <Icon name="userPlus" />
+              <span>Convidar</span>
+            </button>
+          )}
+          {!hasLive && (
+            <button
+              aria-label={`Organizar câmeras: ${galleryLayout === 'cinema' ? 'Priorizar 16:9' : 'Preencher'}`}
+              className={`header-button ${layoutMenuPoint ? 'is-active' : ''}`}
+              data-tip="Organizar câmeras"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                setParticipantMenu(null)
+                setLayoutMenuPoint((current) => current ? null : { x: rect.right - 310, y: rect.bottom + 8 })
+              }}
+              type="button"
+            >
+              <Icon name="layout" />
+            </button>
+          )}
+          {onToggleFullscreen && (
+            <button
+              aria-label={fullscreen ? 'Sair da tela cheia' : 'App em tela cheia'}
+              className="header-button header-button--fullscreen"
+              data-tip={fullscreen ? 'Sair da tela cheia' : 'App em tela cheia'}
+              onClick={onToggleFullscreen}
+              type="button"
+            >
+              <Icon name={fullscreen ? 'collapse' : 'expand'} />
+            </button>
+          )}
           <button
-            aria-label="Copiar link de convite"
-            onClick={() => void copyRoomCode()}
-            title={copyState}
-            type="button"
-          >
-            <Icon name="copy" />
-          </button>
-          <output
-            aria-live="polite"
-            className={`room-copy-feedback ${copyState !== 'Copiar link' ? 'is-visible' : ''}`}
-          >
-            {copyState}
-          </output>
-        </div>
-
-          <div className="call-header__actions">
-          {onToggleSidebar && <button aria-label={sidebarVisible ? 'Expandir call e recolher lateral' : 'Restaurar barra lateral'} className="participants-toggle" onClick={onToggleSidebar} title={sidebarVisible ? 'Expandir call' : 'Restaurar lateral'} type="button"><Icon name={sidebarVisible ? 'collapse' : 'layout'} /></button>}
-          {onToggleFullscreen && <button aria-label={fullscreen ? 'Sair da tela cheia' : 'Usar tela cheia'} className={`participants-toggle ${fullscreen ? 'is-active' : ''}`} onClick={onToggleFullscreen} title={fullscreen ? 'Sair da tela cheia' : 'Tela cheia'} type="button"><Icon name="expand" /></button>}
-          <button
-            aria-label={`Layout da galeria: ${galleryLayout === 'cinema' ? 'Priorizar 16:9' : 'Preencher'}`}
-            className={`participants-toggle layout-toggle ${layoutMenuPoint ? 'is-active' : ''}`}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect()
-              setParticipantMenu(null)
-              setChatOpen(false)
-              setParticipantsOpen(false)
-              setLayoutMenuPoint((current) => current ? null : { x: rect.right - 310, y: rect.bottom + 8 })
-            }}
-            title="Layout da galeria"
-            type="button"
-          >
-            <Icon name="layout" />
-          </button>
-          <button
-            aria-label={`Abrir participantes, ${snapshot.participants.length} na call`}
-            className={`participants-toggle ${participantsOpen ? 'is-active' : ''}`}
+            aria-expanded={participantsOpen}
+            aria-label={`Pessoas, ${snapshot.participants.length} na call`}
+            className={`header-button ${participantsOpen ? 'is-active' : ''}`}
+            data-tip="Pessoas"
             onClick={() => {
               setLayoutMenuPoint(null)
               setChatOpen(false)
-              setParticipantsOpen(true)
+              setParticipantsOpen((current) => !current)
             }}
             type="button"
           >
@@ -480,8 +582,10 @@ export const CallScreen = ({
             <span>{snapshot.participants.length}</span>
           </button>
           <button
-            aria-label={`Abrir chat${unreadMessages ? `, ${unreadMessages} novas mensagens` : ''}`}
-            className={`participants-toggle chat-toggle ${chatOpen ? 'is-active' : ''}`}
+            aria-expanded={chatOpen}
+            aria-label={`Chat${unreadMessages ? `, ${unreadMessages} novas mensagens` : ''}`}
+            className={`header-button header-button--last ${chatOpen ? 'is-active' : ''}`}
+            data-tip="Chat"
             onClick={() => {
               setLayoutMenuPoint(null)
               setParticipantsOpen(false)
@@ -491,12 +595,8 @@ export const CallScreen = ({
             type="button"
           >
             <Icon name="chat" />
-            {unreadMessages > 0 && <span>{Math.min(unreadMessages, 99)}</span>}
+            {unreadMessages > 0 && <b>{Math.min(unreadMessages, 99)}</b>}
           </button>
-          <div className={`connection-pill connection-pill--${status}`} title={connectionLabel[status]}>
-            <i /> <span>{connectionLabel[status]}</span>
-          </div>
-          <button className="call-header__logout" onClick={() => void onLogout()} type="button">Sair</button>
         </div>
       </header>
 
@@ -520,9 +620,12 @@ export const CallScreen = ({
           deafened={deafened}
           galleryLayout={galleryLayout}
           lives={snapshot.lives}
+          onCallMenu={openCallMenu}
           onParticipantMenu={openParticipantMenu}
+          onTheaterToggle={() => changeTheater(!theater)}
           participants={participantMedia}
           screenOutputId={devices.preferences.screenOutputId}
+          theater={theater}
         />
       </div>
 
@@ -563,10 +666,75 @@ export const CallScreen = ({
 
       {selectedParticipant && participantMenu && (
         <ParticipantContextMenu
+          onCameraToggle={() => void toggleCamera()}
           onClose={() => setParticipantMenu(null)}
+          onMicrophoneToggle={() => void toggleMicrophone()}
+          onScreenToggle={() => toggleScreenShare(participantMenu.point)}
+          onSettingsOpen={() => setSettingsOpen(true)}
+          sharingScreen={screenShare.isSharing}
           participant={selectedParticipant}
           point={participantMenu.point}
           voice={selectedVoice}
+        />
+      )}
+
+      {menuChannel && channelMenu && (
+        <ChannelMenu
+          actions={channelActions}
+          channel={menuChannel}
+          footer={menuChannel.id === channelId && (
+            <ActionMenuItem danger hint={shortcutHint('leave')} icon="leave" label="Sair da call" onClick={runFromMenu(() => void leaveCall())} />
+          )}
+          initialPage={channelMenu.page}
+          key={`${channelMenu.channelId}:${channelMenu.point.x}:${channelMenu.point.y}`}
+          onClose={closeChannelMenu}
+          onDone={setDoneNotice}
+          point={channelMenu.point}
+          social={social}
+          subtitle={menuChannel.id === channelId ? 'Você está neste canal' : 'Saia da call para entrar neste canal'}
+        >
+          {menuChannel.id === channelId && (
+            <>
+              <ActionMenuItem
+                disabled={screenShare.isStarting || status === 'reconnecting'}
+                hint={shortcutHint('screenShare')}
+                icon="screen"
+                label={screenShare.isSharing ? 'Parar de transmitir' : 'Transmitir tela'}
+                onClick={runFromMenu(() => toggleScreenShare(channelMenu.point))}
+              />
+              <ActionMenuItem
+                disabled={micBusy || microphoneStarting || status === 'reconnecting'}
+                hint={shortcutHint('microphone')}
+                icon={micEnabled ? 'mic' : 'micOff'}
+                label={micEnabled ? 'Desligar microfone' : 'Ligar microfone'}
+                onClick={runFromMenu(() => void toggleMicrophone())}
+              />
+              <ActionMenuItem
+                disabled={cameraBusy || status === 'reconnecting'}
+                hint={shortcutHint('camera')}
+                icon={cameraEnabled ? 'camera' : 'cameraOff'}
+                label={cameraEnabled ? 'Desligar câmera' : 'Ligar câmera'}
+                onClick={runFromMenu(() => void toggleCamera())}
+              />
+              <ActionMenuItem
+                hint={shortcutHint('deafen')}
+                icon={deafened ? 'deafen' : 'headphones'}
+                label={deafened ? 'Voltar a ouvir a call' : 'Parar de ouvir a call'}
+                onClick={runFromMenu(toggleDeafen)}
+              />
+            </>
+          )}
+        </ChannelMenu>
+      )}
+
+      {shareMenu && (
+        <ScreenShareMenu
+          above={shareMenu.above}
+          maxQuality={maxScreenShareQuality}
+          onClose={() => setShareMenu(null)}
+          onStart={startScreenShare}
+          point={shareMenu.point}
+          quality={effectiveQuality}
         />
       )}
 
@@ -581,6 +749,7 @@ export const CallScreen = ({
       />
 
       <div className="call-notices" aria-live="polite">
+        {doneNotice && <Notice onClose={() => setDoneNotice('')}>{doneNotice}</Notice>}
         {callLimitNotice && <Notice onClose={() => setCallLimitNotice('')} warning>{callLimitNotice}</Notice>}
         {microphoneError && (
           <Notice
@@ -618,72 +787,93 @@ export const CallScreen = ({
       <footer className="call-dock">
         <div className="call-dock__group">
           <ControlButton
-            detail={micBusy || microphoneStarting ? 'Aguarde' : micEnabled ? 'Transmitindo' : 'Silenciado'}
+            detail={micBusy || microphoneStarting ? 'Aguarde' : micEnabled ? 'Desligar microfone' : 'Ligar microfone'}
             disabled={micBusy || microphoneStarting || status === 'reconnecting'}
             error={Boolean(microphoneError)}
             icon={micEnabled ? 'mic' : 'micOff'}
-            label="Microfone"
+            label="Mic"
             muted={!micEnabled}
             onClick={() => void toggleMicrophone()}
+            shortcut={shortcuts.bindings.microphone}
           />
           <ControlButton
-            detail={cameraBusy ? 'Aguarde' : cameraEnabled ? 'Câmera ligada' : 'Câmera desligada'}
+            active={cameraEnabled}
+            detail={cameraBusy ? 'Aguarde' : cameraEnabled ? 'Desligar câmera' : 'Ligar câmera'}
             disabled={cameraBusy || status === 'reconnecting'}
             error={Boolean(cameraError)}
             icon={cameraEnabled ? 'camera' : 'cameraOff'}
             label="Câmera"
-            muted={!cameraEnabled}
             onClick={() => void toggleCamera()}
+            shortcut={shortcuts.bindings.camera}
           />
           <ControlButton
-            detail={deafened ? 'Áudio remoto mudo' : 'Áudio remoto ativo'}
+            detail={deafened ? 'Voltar a ouvir a call' : 'Parar de ouvir a call'}
             icon={deafened ? 'deafen' : 'headphones'}
-            label="Deafen"
+            label="Som"
             muted={deafened}
             onClick={toggleDeafen}
+            shortcut={shortcuts.bindings.deafen}
           />
         </div>
 
         <div className="call-dock__group call-dock__group--center">
+          <div className="call-more" ref={shareRef}>
+            <ControlButton
+              active={screenShare.isSharing}
+              detail={
+                screenShare.isStarting
+                  ? 'Aguarde'
+                  : screenShare.isSharing
+                    ? 'Parar de transmitir'
+                    : screenShare.isSupported ? 'Transmitir tela' : 'Indisponível neste navegador'
+              }
+              disabled={screenShare.isStarting || status === 'reconnecting'}
+              expanded={shareMenu?.above === true}
+              icon="screen"
+              label={screenShare.isSharing ? 'Parar' : 'Tela'}
+              onClick={() => {
+                const rect = shareRef.current?.getBoundingClientRect()
+                if (rect) toggleScreenShare({ x: rect.left + rect.width / 2, y: rect.top - 10 }, true)
+              }}
+              shortcut={shortcuts.bindings.screenShare}
+            />
+          </div>
           <ControlButton
-            active={screenShare.isSharing}
-            detail={
-              screenShare.isStarting
-                ? 'Aguarde'
-                : screenShare.isSharing
-                  ? 'Transmitindo agora'
-                  : screenShare.isSupported
-                    ? streamQualityPresets[effectiveQuality].label
-                    : 'Indisponível neste navegador'
-            }
-            disabled={screenShare.isStarting || status === 'reconnecting'}
-            icon="screen"
-            label={screenShare.isSharing ? 'Parar transmissão' : 'Compartilhar tela'}
-            onClick={() =>
-              void (screenShare.isSharing ? screenShare.stop() : screenShare.start())
-            }
-          />
-          <ControlButton
-            detail="Áudio e qualidade"
+            detail="Áudio, qualidade e atalhos"
             icon="settings"
-            label="Configurações"
+            label="Ajustes"
             onClick={() => setSettingsOpen(true)}
           />
+          <div className="call-more" ref={moreRef}>
+            <ControlButton
+              detail="Mais opções"
+              expanded={Boolean(morePoint)}
+              icon="more"
+              label="Mais"
+              onClick={() => {
+                const rect = moreRef.current?.getBoundingClientRect()
+                if (rect) setMorePoint({ x: rect.left + rect.width / 2, y: rect.top - 10 })
+              }}
+            />
+            {morePoint && (
+              <CallMoreMenu
+                onClose={() => setMorePoint(null)}
+                onExportDiagnostics={exportAudioDiagnostics}
+                onLogout={() => void onLogout()}
+                point={morePoint}
+              />
+            )}
+          </div>
         </div>
 
         <div className="call-dock__group call-dock__group--end">
           <ControlButton
-            detail="Salvar diagnóstico local, sem gravar voz"
-            icon="headphones"
-            label="Marcar corte de áudio"
-            onClick={exportAudioDiagnostics}
-          />
-          <ControlButton
             danger
-            detail="Encerrar conexão"
+            detail="Sair da call"
             icon="leave"
-            label="Sair da call"
+            label="Sair"
             onClick={() => void leaveCall()}
+            shortcut={shortcuts.bindings.leave}
           />
         </div>
       </footer>

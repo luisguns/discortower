@@ -5,8 +5,8 @@ import { getMicrophoneMuted, saveMicrophoneMuted } from '../../storage/preferenc
 import { normalizeDisplayName } from '../../services/livekit'
 import { normalizeProfileNameStyle, prepareProfileAvatar } from '../../services/profile'
 import { runningAppLabel, runningAppVersion } from '../../services/version'
-import type { AccountProfile, ChannelCallSummary, ChannelPresence, ChannelSummary, ConnectionStatus, ContextMenuPoint, FriendProfile, LocalProfile, ProfileNameStyle, RecognizedActivity, SocialOverview } from '../../types'
-import { inviteFriendToChannel } from '../../services/social'
+import type { AccountProfile, ChannelPresence, ChannelSummary, ConnectionStatus, ContextMenuPoint, LocalProfile, ProfileNameStyle, RecognizedActivity, SocialOverview } from '../../types'
+import { ChannelMenu, type ChannelActions } from '../Channels/ChannelMenu'
 import { BrandMark } from '../ui/BrandMark'
 import { Icon } from '../ui/Icon'
 import { ProfileAvatar } from '../ui/ProfileAvatar'
@@ -17,9 +17,7 @@ import { FriendsWorkspace } from '../Friends/FriendsWorkspace'
 interface Props {
   status: ConnectionStatus; connectionError: string; initialChannelId: string; channels: ChannelSummary[]; presence: ChannelPresence[]
   canCreateChannel: boolean; profile: AccountProfile; isAdmin: boolean; onOpenAdmin: () => void
-  onCreateChannel: (name: string) => Promise<ChannelSummary>; onRenameChannel: (id: string, name: string) => Promise<ChannelSummary>
-  onCreateCall: (channelId: string, name: string) => Promise<ChannelCallSummary>
-  onCreateInvite: (channelId: string) => Promise<string>
+  onCreateChannel: (name: string) => Promise<ChannelSummary>; channelActions: ChannelActions
   onArchiveChannel: (id: string) => Promise<void>; onLogout: () => Promise<void>
   onJoin: (profile: LocalProfile, id: string, channelId?: string) => Promise<boolean>; onProfileChange: (profile: LocalProfile) => Promise<AccountProfile | null>
   onUsernameChange: (username: string) => Promise<AccountProfile | null>
@@ -49,17 +47,13 @@ const ChannelInfoCard = ({ channel, live, onOpen }: { channel: ChannelSummary; l
   </button>
 }
 
-export const LobbyWorkspace = ({ status, connectionError, initialChannelId, initialView, channels, presence, canCreateChannel, maxScreenShareQuality, profile, isAdmin, activity, activitySharingEnabled, onActivitySharingChange, onOpenAdmin, onCreateChannel, onCreateCall, onCreateInvite, onRenameChannel, onArchiveChannel, onLogout, onJoin, onProfileChange, onUsernameChange, social, onRefreshSocial, onInviteAccepted }: Props) => {
+export const LobbyWorkspace = ({ status, connectionError, initialChannelId, initialView, channels, presence, canCreateChannel, maxScreenShareQuality, profile, isAdmin, activity, activitySharingEnabled, onActivitySharingChange, onOpenAdmin, onCreateChannel, channelActions, onArchiveChannel, onLogout, onJoin, onProfileChange, onUsernameChange, social, onRefreshSocial, onInviteAccepted }: Props) => {
   const [view, setView] = useState<View>(initialView || (initialChannelId ? 'channel' : 'home'))
   const [channelId, setChannelId] = useState(initialChannelId)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
-  const [renameName, setRenameName] = useState('')
-  const [callName, setCallName] = useState('')
   const [selectedCallId, setSelectedCallId] = useState('')
   const [channelMenu, setChannelMenu] = useState<{ channelId: string; point: ContextMenuPoint } | null>(null)
-  const [channelMenuAction, setChannelMenuAction] = useState<'call' | 'rename' | 'invite' | null>(null)
-  const [invitingFriendId, setInvitingFriendId] = useState('')
   const [toast, setToast] = useState('')
   const [message, setMessage] = useState('')
   const [profileName, setProfileName] = useState(profile.displayName)
@@ -70,6 +64,7 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
   const [startMuted, setStartMuted] = useState(getMicrophoneMuted)
   const createInput = useRef<HTMLInputElement>(null)
   const presenceMap = useMemo(() => new Map(presence.map((item) => [item.channelId, item])), [presence])
+  const menuChannel = channelMenu && channels.find((channel) => channel.id === channelMenu.channelId)
   const selected = channels.find((channel) => channel.id === channelId)
   const selectedPresence = selected ? presenceMap.get(selected.id) : undefined
   const selectedCall = selected?.calls?.find((call) => call.id === selectedCallId) || selected?.calls?.[0]
@@ -77,7 +72,7 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
   const connecting = status === 'connecting' || status === 'reconnecting'
 
   useEffect(() => { if (creating) window.setTimeout(() => createInput.current?.focus(), 50) }, [creating])
-  useEffect(() => { setMessage(''); setRenameName('') }, [view, channelId])
+  useEffect(() => { setMessage('') }, [view, channelId])
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timer) }, [toast])
   useEffect(() => { setProfileName(profile.displayName); setProfileUsername(profile.username || ''); setProfileAvatar(profile.avatarDataUrl); setProfileStyle(normalizeProfileNameStyle(profile.nameStyle)) }, [profile])
   useEffect(() => { if (!initialView && initialChannelId && channels.some((channel) => channel.id === initialChannelId)) { setChannelId(initialChannelId); setView('channel') } }, [channels, initialChannelId, initialView])
@@ -88,20 +83,7 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
 
   const openChannel = (id: string) => { const channel = channels.find((item) => item.id === id); observe('channels.open', { channel_id: id, available: Boolean(channel) }, channel ? 'info' : 'warn'); setChannelId(id); setSelectedCallId(channel?.calls?.[0]?.id || ''); setView('channel') }
   const create = async (event: FormEvent) => { event.preventDefault(); if (!newName.trim()) return; try { const channel = await onCreateChannel(newName.trim()); setNewName(''); setCreating(false); openChannel(channel.id) } catch { setMessage('Não foi possível criar esse canal.') } }
-  const rename = async (event: FormEvent, id = selected?.id) => { event.preventDefault(); if (!id || !renameName.trim()) return; try { await onRenameChannel(id, renameName.trim()); setRenameName(''); setChannelMenu(null); setChannelMenuAction(null); setToast('Canal renomeado com sucesso.') } catch { setMessage('Não foi possível renomear esse canal.') } }
-  const addCall = async (event: FormEvent, id = selected?.id) => { event.preventDefault(); if (!id || !callName.trim()) return; try { const call = await onCreateCall(id, callName.trim()); setCallName(''); setSelectedCallId(call.id); setChannelMenu(null); setChannelMenuAction(null); setToast('Nova call criada no canal.') } catch { setMessage('Não foi possível criar essa call.') } }
-  const invite = async (channelId: string) => { try { const link = await onCreateInvite(channelId); try { await navigator.clipboard.writeText(link) } catch { const area = document.createElement('textarea'); area.value = link; area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area); area.focus(); area.select(); document.execCommand('copy'); area.remove() }; setToast('Convite copiado para a área de transferência.'); setChannelMenu(null); setChannelMenuAction(null) } catch { setMessage('Não foi possível criar o convite.') } }
-  const inviteFriend = async (channelId: string, friend: FriendProfile) => {
-    const conversation = social.conversations.find((item) => item.friend.userId === friend.userId)
-    if (!conversation) { setMessage('Abra uma conversa com esse amigo antes de convidá-lo.'); return }
-    try {
-      setInvitingFriendId(friend.userId)
-      await inviteFriendToChannel(conversation.id, channelId)
-      setChannelMenu(null); setChannelMenuAction(null)
-      setToast(`Convite enviado para ${friend.displayName}.`)
-    } catch { setMessage(`Não foi possível convidar ${friend.displayName} agora.`) } finally { setInvitingFriendId('') }
-  }
-  const archive = async (target = selected) => { if (!target || !window.confirm(`Arquivar ${target.name}?`)) return; try { await onArchiveChannel(target.id); setChannelMenu(null); setChannelMenuAction(null); if (target.id === channelId) { setChannelId(''); setView('home') }; setToast('Canal arquivado.') } catch { setMessage('Não foi possível arquivar esse canal.') } }
+  const archive = async (target: ChannelSummary) => { if (!window.confirm(`Arquivar ${target.name}?`)) return; try { await onArchiveChannel(target.id); setChannelMenu(null); if (target.id === channelId) { setChannelId(''); setView('home') }; setToast('Canal arquivado.') } catch { setMessage('Não foi possível arquivar esse canal.') } }
   const join = async (callId = selectedCall?.id) => {
     const fields = { call_id: callId, channel_id: selected?.id, operation_id: crypto.randomUUID() }
     if (!selected || !callId) { observe('call.entry.rejected', { ...fields, reason: 'missing_call' }, 'warn'); setMessage('Selecione uma call disponível.'); return }
@@ -124,7 +106,7 @@ export const LobbyWorkspace = ({ status, connectionError, initialChannelId, init
       <button className={`channel-home__home-link channel-home__friends-link${view === 'friends' ? ' is-active' : ''}`} onClick={() => setView('friends')} type="button"><span><Icon name="users" /></span><strong>Amigos</strong><small>Conversas privadas</small>{(social.incoming.length + social.conversations.reduce((total, item) => total + item.unreadCount, 0)) > 0 && <b className="channel-home__social-badge">{Math.min(99, social.incoming.length + social.conversations.reduce((total, item) => total + item.unreadCount, 0))}{(social.incoming.length + social.conversations.reduce((total, item) => total + item.unreadCount, 0)) > 99 ? '+' : ''}</b>}</button>
       <div className="channel-home__channel-heading"><span>Seus canais</span><div><b>{channels.length}</b>{canCreateChannel && <button aria-label="Criar novo canal" className={creating ? 'is-active' : ''} onClick={() => setCreating((value) => !value)} type="button">+</button>}</div></div>
       <nav className="channel-home__channel-list">{channels.map((channel) => <button className={view === 'channel' && channel.id === channelId ? 'is-active' : ''} key={channel.id} onClick={() => openChannel(channel.id)} onContextMenu={(event) => { event.preventDefault(); setChannelMenu({ channelId: channel.id, point: { x: event.clientX, y: event.clientY } }) }} type="button"><span className="channel-home__channel-mark">{initials(channel.name)}</span><span className="channel-home__channel-copy"><strong>{channel.name}</strong><small>{channel.participantCount ? `${channel.participantCount} na call` : 'Canal disponível'}</small></span><span className={`channel-home__presence${channel.participantCount ? ' is-live' : ''}`} /></button>)}</nav>
-      {channelMenu && (() => { const menuChannel = channels.find((channel) => channel.id === channelMenu.channelId); if (!menuChannel) return null; const canManage = menuChannel.canManage; return <><button aria-label="Fechar menu do canal" className="context-menu-backdrop" onClick={() => { setChannelMenu(null); setChannelMenuAction(null) }} type="button" /><section aria-label={`Opções de ${menuChannel.name}`} className="context-menu channel-context-menu" onContextMenu={(event) => event.preventDefault()} style={{ left: Math.min(channelMenu.point.x, window.innerWidth - 300), top: Math.min(channelMenu.point.y, window.innerHeight - 300) }}><header><span><strong>{menuChannel.name}</strong><small>Opções do canal</small></span><Icon name="controls" /></header>{channelMenuAction === 'call' ? <form className="channel-context-menu__form" onSubmit={(event) => void addCall(event, menuChannel.id)}><label>Nova call</label><div><input autoFocus maxLength={48} onChange={(event) => setCallName(event.target.value)} placeholder="Ex.: Sala de jogos" value={callName} /><button disabled={!callName.trim()} type="submit">Criar</button></div></form> : channelMenuAction === 'rename' ? <form className="channel-context-menu__form" onSubmit={(event) => void rename(event, menuChannel.id)}><label>Renomear canal</label><div><input autoFocus maxLength={48} onChange={(event) => setRenameName(event.target.value)} placeholder={menuChannel.name} value={renameName} /><button disabled={!renameName.trim()} type="submit">Salvar</button></div></form> : channelMenuAction === 'invite' ? <div className="channel-context-menu__friends"><button className="channel-context-menu__back" onClick={() => setChannelMenuAction(null)} type="button"><Icon name="chevron" />Voltar</button><label>Convidar amigo para {menuChannel.name}</label>{social.friends.length ? <div>{social.friends.map((friend) => <button disabled={Boolean(invitingFriendId)} key={friend.userId} onClick={() => void inviteFriend(menuChannel.id, friend)} type="button"><ProfileAvatar avatarDataUrl={friend.avatarDataUrl} name={friend.displayName} /><span><StyledProfileName style={friend.nameStyle}>{friend.displayName}</StyledProfileName><small>@{friend.username}</small></span>{invitingFriendId === friend.userId ? <em>Enviando…</em> : <Icon name="send" />}</button>)}</div> : <small className="channel-context-menu__empty">Adicione amigos na aba Amigos para convidá-los.</small>}</div> : <>{social.friends.length > 0 && <button onClick={() => setChannelMenuAction('invite')} type="button"><Icon name="users" />Convidar amigo</button>}{canManage && <><button onClick={() => void invite(menuChannel.id)} type="button"><Icon name="send" />Copiar link de convite</button><button onClick={() => setChannelMenuAction('call')} type="button"><Icon name="audio" />Nova call</button><button onClick={() => setChannelMenuAction('rename')} type="button"><Icon name="settings" />Renomear canal</button><div className="channel-context-menu__divider" /><button className="channel-context-menu__danger" onClick={() => void archive(menuChannel)} type="button"><Icon name="warning" />Arquivar canal</button></>}{!canManage && !social.friends.length && <small className="channel-context-menu__empty">Nenhuma ação disponível para este canal.</small>}</>}</section></> })()}
+      {menuChannel && channelMenu && <ChannelMenu actions={channelActions} channel={menuChannel} onArchive={() => void archive(menuChannel)} onClose={() => setChannelMenu(null)} onDone={setToast} point={channelMenu.point} social={social} />}
       {creating && <form className="channel-home__creator" onSubmit={(event) => void create(event)}><label>Novo canal</label><input maxLength={48} onChange={(event) => setNewName(event.target.value)} placeholder="Ex.: Resenha da noite" ref={createInput} value={newName} /><div><button onClick={() => setCreating(false)} type="button">Cancelar</button><button disabled={!newName.trim()} type="submit">Criar</button></div></form>}
       <footer className="call-sidebar-profile"><button className="call-sidebar-profile__identity" onClick={() => setView('profile')} type="button"><ProfileAvatar avatarDataUrl={profile.avatarDataUrl} name={profile.displayName || 'Você'} /><span><StyledProfileName style={profile.nameStyle}>{profile.displayName || 'Seu perfil'}</StyledProfileName><small className={activity ? 'has-activity' : ''}>{activity?.iconDataUrl && <img alt="" src={activity.iconDataUrl} />}{activity ? `${activity.kind === 'game' ? 'Jogando' : 'Usando'} ${activity.displayName}` : `${roleLabel(profile.role)} · editar perfil`}</small></span><Icon name="chevron" /></button><button aria-label="Abrir configurações" className={view === 'settings' ? 'is-active' : ''} onClick={() => setView('settings')} title="Configurações" type="button"><Icon name="settings" /></button></footer>
     </aside>

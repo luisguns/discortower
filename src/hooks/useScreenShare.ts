@@ -41,7 +41,7 @@ const preferIsolatedWindowAudio = () => {
   return restore
 }
 
-export const useScreenShare = (room: Room, quality: StreamQualityId) => {
+export const useScreenShare = (room: Room, defaultQuality: StreamQualityId) => {
   const isSupported =
     typeof navigator !== 'undefined' &&
     typeof navigator.mediaDevices?.getDisplayMedia === 'function'
@@ -90,7 +90,7 @@ export const useScreenShare = (room: Room, quality: StreamQualityId) => {
 
   const clearError = useCallback(() => setError(''), [])
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (quality: StreamQualityId = defaultQuality) => {
     if (!isSupported) {
       observe('screen.start.unsupported', {}, 'warn')
       setError('Este navegador móvel não oferece compartilhamento de tela para páginas web. Você ainda pode assistir às transmissões e usar a câmera.')
@@ -216,7 +216,7 @@ export const useScreenShare = (room: Room, quality: StreamQualityId) => {
     }
 
     setIsStarting(false)
-  }, [isSupported, quality, room, syncState])
+  }, [defaultQuality, isSupported, room, syncState])
 
   const stop = useCallback(async () => {
     const startedAt = performance.now()

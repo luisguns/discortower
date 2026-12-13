@@ -7,6 +7,7 @@ import { UsernameSetupScreen } from './auth/UsernameSetupScreen'
 import { AdminPanel } from './admin/AdminPanel'
 import { CallScreen } from './components/Call/CallScreen'
 import { CallSidebar } from './components/Call/CallSidebar'
+import type { ChannelActions } from './components/Channels/ChannelMenu'
 import { LandingPage } from './components/Landing/LandingPage'
 import { LobbyWorkspace as Lobby } from './components/Lobby/LobbyWorkspace'
 import { AppSettingsScreen } from './components/Settings/AppSettingsScreen'
@@ -17,10 +18,10 @@ import { normalizeProfileNameStyle } from './services/profile'
 import { acceptChannelInvite, archiveChannel, createCall, createChannel, createChannelInvite, createChannelInviteLink, listChannels, renameChannel, subscribeToChannels } from './services/channels'
 import { subscribeToChannelPresence } from './services/presence'
 import { observe, reportFailure } from './services/observability'
-import { listSocial, subscribeToSocial } from './services/social'
+import { inviteFriendToChannel, listSocial, subscribeToSocial } from './services/social'
 import { getActivitySharingEnabled, saveActivitySharingEnabled } from './storage/preferences'
 import { isStoreDemo, storeDemoActivity, storeDemoChannels, storeDemoPresence, storeDemoSocial } from './dev/store-demo'
-import type { ChannelPresence, ChannelSummary, LocalProfile, SocialOverview } from './types'
+import type { ChannelPresence, ChannelSummary, ContextMenuPoint, LocalProfile, SocialOverview } from './types'
 
 const emptySocialOverview: SocialOverview = { friends: [], incoming: [], outgoing: [], blocked: [], conversations: [] }
 const channelInviteTokenFromUrl = () => typeof window === 'undefined' ? '' : new URL(window.location.href).searchParams.get('invite') || ''
@@ -38,7 +39,8 @@ function App() {
   const [social, setSocial] = useState<SocialOverview>(() => storeDemo ? storeDemoSocial : emptySocialOverview)
   const [adminOpen, setAdminOpen] = useState(false)
   const [activitySharingEnabled, setActivitySharingEnabled] = useState(getActivitySharingEnabled)
-  const [callSidebarVisible, setCallSidebarVisible] = useState(true)
+  const [callSidebarVisible, setCallSidebarVisible] = useState(() => window.innerWidth > 900)
+  const [callChannelMenu, setCallChannelMenu] = useState<{ channelId: string; point: ContextMenuPoint } | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [lobbyDestination, setLobbyDestination] = useState<'home' | 'friends' | 'profile' | undefined>(storeDemoInitialView)
   const [callActivitySettingsOpen, setCallActivitySettingsOpen] = useState(false)
@@ -179,6 +181,8 @@ function App() {
     return () => desktop.setInCall(false)
   }, [liveKit.room])
 
+  useEffect(() => { if (!liveKit.room) setCallChannelMenu(null) }, [liveKit.room])
+
   useEffect(() => window.splotysDesktop?.onFullscreenChange(setFullscreen), [])
 
   useEffect(() => {
@@ -247,11 +251,24 @@ function App() {
     return <AdminPanel currentUser={auth.access.profile} onClose={() => setAdminOpen(false)} onLogout={logout} />
   }
 
+  const channelActions: ChannelActions = {
+    createCall: async (id, name) => {
+      const call = await createCall(id, name)
+      setChannels((current) => current.map((item) => item.id === id ? { ...item, calls: [...(item.calls || []).filter((existing) => existing.id !== call.id), { ...call, canManage: item.canManage }] } : item))
+    },
+    createInvite: async (id) => createChannelInvite(id).then((invite) => createChannelInviteLink(invite.token)),
+    inviteFriend: inviteFriendToChannel,
+    rename: async (id, name) => {
+      const channel = await renameChannel(id, name)
+      setChannels((current) => current.map((item) => item.id === id ? { ...item, ...channel, calls: item.calls, canManage: item.canManage } : item).sort((a, b) => a.name.localeCompare(b.name)))
+    },
+  }
+
   const currentUserId = auth.access.userId
   if (liveKit.room) {
     return (
       <div className={`call-app-layout${callSidebarVisible ? '' : ' is-expanded'}`}>
-      {callSidebarVisible && <CallSidebar activity={visibleActivity} activitySharingEnabled={activitySharingEnabled} channels={channels} currentCallId={activeCallId || presence.find((item) => item.channelId === channelId)?.calls.find((call) => call.participants.some((participant) => participant.userId === currentUserId))?.callId || ''} currentChannelId={channelId} onOpenProfile={() => { setLobbyDestination('profile'); setActiveCallId(''); void liveKit.leave() }} onSettingsToggle={() => setCallActivitySettingsOpen((value) => !value)} presence={presence.find((item) => item.channelId === channelId)} profile={auth.access.profile} settingsOpen={callActivitySettingsOpen} />}
+      {callSidebarVisible && <CallSidebar activity={visibleActivity} activitySharingEnabled={activitySharingEnabled} channels={channels} currentCallId={activeCallId || presence.find((item) => item.channelId === channelId)?.calls.find((call) => call.participants.some((participant) => participant.userId === currentUserId))?.callId || ''} currentChannelId={channelId} onChannelMenu={(id, point) => setCallChannelMenu({ channelId: id, point })} onOpenProfile={() => { setLobbyDestination('profile'); setActiveCallId(''); void liveKit.leave() }} onSettingsToggle={() => setCallActivitySettingsOpen((value) => !value)} presence={presence.find((item) => item.channelId === channelId)} profile={auth.access.profile} settingsOpen={callActivitySettingsOpen} />}
       <div className="call-app-main">
       <CallScreen
         microphoneError={liveKit.microphoneError}
@@ -259,7 +276,12 @@ function App() {
         onLeave={async () => { await liveKit.leave(); setActiveCallId('') }}
         onMicrophoneErrorChange={liveKit.setMicrophoneError}
         room={liveKit.room}
+        channelActions={channelActions}
         channelId={channelId}
+        channelMenu={callChannelMenu}
+        channels={channels}
+        onChannelMenuChange={setCallChannelMenu}
+        social={social}
         localAvatarDataUrl={auth.access.profile.avatarDataUrl}
         maxScreenShareQuality={isStreamQualityAllowed(auth.access.capabilities.maxScreenShareQuality, liveKit.screenSharePolicy) ? auth.access.capabilities.maxScreenShareQuality : liveKit.screenSharePolicy}
         roomCode={channels.find((channel) => channel.id === channelId)?.name || 'Canal'}
@@ -294,17 +316,7 @@ function App() {
         setChannels((current) => [...current, managedChannel].sort((a, b) => a.name.localeCompare(b.name)))
         return managedChannel
       }}
-      onCreateCall={async (id, name) => {
-        const call = await createCall(id, name)
-        setChannels((current) => current.map((item) => item.id === id ? { ...item, calls: [...(item.calls || []), { ...call, canManage: item.canManage }] } : item))
-        return call
-      }}
-      onCreateInvite={async (id) => createChannelInvite(id).then((invite) => createChannelInviteLink(invite.token))}
-      onRenameChannel={async (id, name) => {
-        const channel = await renameChannel(id, name)
-        setChannels((current) => current.map((item) => item.id === id ? { ...item, ...channel, canManage: item.canManage } : item).sort((a, b) => a.name.localeCompare(b.name)))
-        return channel
-      }}
+      channelActions={channelActions}
       onArchiveChannel={async (id) => {
         await archiveChannel(id)
         setChannels((current) => current.filter((item) => item.id !== id))

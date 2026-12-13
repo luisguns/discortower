@@ -76,7 +76,7 @@ export const ParticipantGallery = ({
               event.preventDefault()
               onParticipantMenu(participant.id, { x: event.clientX, y: event.clientY })
             }}
-            title="Abrir controles · clique ou botão direito"
+            title={participant.isLocal ? undefined : `Ajustar volume de ${participant.name}`}
             type="button"
           >
             {participant.cameraTrack && participant.cameraEnabled ? (
@@ -90,9 +90,7 @@ export const ParticipantGallery = ({
             )}
             <div className="gallery-person__meta">
               <StyledProfileName style={participant.nameStyle}>{participant.name}{participant.isLocal ? ' · Você' : ''}</StyledProfileName>
-              <span className={participant.microphoneMuted ? 'is-muted' : ''}>
-                <Icon name={participant.microphoneMuted ? 'micOff' : 'mic'} />
-              </span>
+              {participant.microphoneMuted && <span className="is-muted"><Icon name="micOff" /></span>}
             </div>
           </button>
         )

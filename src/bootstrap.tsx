@@ -5,6 +5,7 @@ import { AuthProvider } from './auth/AuthProvider'
 import { DesktopTitleBar } from './components/ui/DesktopTitleBar'
 import { AppErrorBoundary } from './components/ui/AppErrorBoundary'
 import './styles.css'
+import './call.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

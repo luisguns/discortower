@@ -11,6 +11,7 @@ export const useParticipantVolume = (participantName: string, channel: AudioChan
   const [volume, setVolumeState] = useState(() => getParticipantVolume(participantName, channel))
 
   useEffect(() => {
+    setVolumeState(getParticipantVolume(participantName, channel))
     const syncVolume = (event: Event) => {
       const detail = (event as CustomEvent<{
         participantName: string

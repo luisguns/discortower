@@ -1,8 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { useParticipantVolume } from '../../hooks/useParticipantVolume'
 import type { ContextMenuPoint, ParticipantMedia, RemoteVoice } from '../../types'
-import { VolumeControl } from '../AudioControls/VolumeControl'
-import { Icon } from '../ui/Icon'
+import { ActionMenu, ActionMenuItem, ActionMenuVolume } from '../ui/ActionMenu'
 import { ProfileAvatar } from '../ui/ProfileAvatar'
 
 export const ParticipantContextMenu = ({
@@ -10,78 +9,77 @@ export const ParticipantContextMenu = ({
   voice,
   point,
   onClose,
+  onMicrophoneToggle,
+  onCameraToggle,
+  onScreenToggle,
+  sharingScreen,
+  onSettingsOpen,
 }: {
   participant: ParticipantMedia
   voice?: RemoteVoice
   point: ContextMenuPoint
   onClose: () => void
+  onMicrophoneToggle: () => void
+  onCameraToggle: () => void
+  onScreenToggle: () => void
+  sharingScreen: boolean
+  onSettingsOpen: () => void
 }) => {
   const [volume, setVolume] = useParticipantVolume(participant.id, 'voice')
-  const previousVolume = useRef(volume > 0 ? volume : 0.8)
-  const menuWidth = 300
-  const menuHeight = participant.isLocal ? 132 : 208
-  const left = Math.max(8, Math.min(point.x, window.innerWidth - menuWidth - 8))
-  const top = Math.max(8, Math.min(point.y, window.innerHeight - menuHeight - 8))
-
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    const closeOnResize = () => onClose()
-    window.addEventListener('keydown', close)
-    window.addEventListener('resize', closeOnResize)
-    return () => {
-      window.removeEventListener('keydown', close)
-      window.removeEventListener('resize', closeOnResize)
-    }
-  }, [onClose])
-
-  const toggleMute = () => {
-    if (volume > 0) {
-      previousVolume.current = volume
-      setVolume(0)
-    } else {
-      setVolume(previousVolume.current || 0.8)
-    }
+  const audibleVolume = useRef(volume || 1)
+  if (volume > 0) audibleVolume.current = volume
+  const toggleMute = () => setVolume(volume > 0 ? 0 : audibleVolume.current)
+  const run = (action: () => void) => () => {
+    onClose()
+    action()
   }
 
+  const subtitle = participant.isLocal
+    ? 'Você'
+    : !voice?.track ? 'Sem microfone' : participant.microphoneMuted ? 'Microfone desligado' : 'Na call'
+
   return (
-    <>
-      <button aria-label="Fechar menu do participante" className="context-menu-backdrop" onClick={onClose} type="button" />
-      <section
-        aria-label={`Controles de ${participant.name}`}
-        className="context-menu participant-context-menu"
-        onContextMenu={(event) => event.preventDefault()}
-        role="dialog"
-        style={{ left, top }}
-      >
-        <header>
-          <ProfileAvatar
-            avatarDataUrl={participant.avatarDataUrl}
-            className="context-menu__avatar"
-            name={participant.name}
+    <ActionMenu
+      label={`Opções de ${participant.name}`}
+      leading={<ProfileAvatar avatarDataUrl={participant.avatarDataUrl} className="action-menu__avatar" name={participant.name} />}
+      onClose={onClose}
+      point={point}
+      subtitle={subtitle}
+      title={participant.name}
+    >
+      {participant.isLocal ? (
+        <>
+          <ActionMenuItem
+            icon={participant.microphoneMuted ? 'micOff' : 'mic'}
+            label={participant.microphoneMuted ? 'Ligar microfone' : 'Desligar microfone'}
+            onClick={run(onMicrophoneToggle)}
           />
-          <span><strong>{participant.name}</strong><small>{participant.isLocal ? 'Você' : voice?.track ? 'Na call' : 'Sem microfone ativo'}</small></span>
-          <Icon name={participant.microphoneMuted ? 'micOff' : 'mic'} />
-        </header>
-        {participant.isLocal ? (
-          <p>Seus controles de voz e câmera ficam no dock.</p>
-        ) : (
-          <div className="context-menu__section">
-            <div><span>Áudio só para você</span><small>Até 400% de ganho local</small></div>
-            <VolumeControl
-              label={`Volume do microfone de ${participant.name}`}
-              muted={volume === 0}
-              onChange={(nextVolume) => {
-                if (nextVolume > 0) previousVolume.current = nextVolume
-                setVolume(nextVolume)
-              }}
-              onMuteToggle={toggleMute}
-              value={volume}
-            />
-          </div>
-        )}
-      </section>
-    </>
+          <ActionMenuItem
+            icon={participant.cameraEnabled ? 'camera' : 'cameraOff'}
+            label={participant.cameraEnabled ? 'Desligar câmera' : 'Ligar câmera'}
+            onClick={run(onCameraToggle)}
+          />
+          <ActionMenuItem icon="screen" label={sharingScreen ? 'Parar de transmitir' : 'Transmitir tela'} onClick={run(onScreenToggle)} />
+          <ActionMenuItem icon="settings" label="Ajustes de áudio e vídeo" onClick={run(onSettingsOpen)} />
+        </>
+      ) : (
+        <>
+          <ActionMenuVolume
+            label={`Volume do microfone de ${participant.name}`}
+            muted={volume === 0}
+            onChange={setVolume}
+            onMuteToggle={toggleMute}
+            value={volume}
+          />
+          <hr />
+          <ActionMenuItem
+            active={volume === 0}
+            icon={volume === 0 ? 'audio' : 'volumeOff'}
+            label={volume === 0 ? 'Voltar a ouvir' : 'Silenciar só para mim'}
+            onClick={toggleMute}
+          />
+        </>
+      )}
+    </ActionMenu>
   )
 }

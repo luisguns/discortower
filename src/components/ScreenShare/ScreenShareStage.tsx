@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import type { LocalVideoTrack, RemoteVideoTrack } from '@gunns-dev/control-tower-client'
 import { useParticipantVolume } from '../../hooks/useParticipantVolume'
+import { useStreamPlayer } from '../../hooks/useStreamPlayer'
 import type {
   ContextMenuPoint,
   GalleryLayoutMode,
@@ -11,6 +11,7 @@ import type {
 import { RemoteAudioRenderer } from '../AudioControls/RemoteAudioRenderer'
 import { VolumeControl } from '../AudioControls/VolumeControl'
 import { ParticipantGallery } from '../Participants/ParticipantGallery'
+import { ActionMenu, ActionMenuItem, ActionMenuVolume } from '../ui/ActionMenu'
 import { Icon } from '../ui/Icon'
 import { observeVideo } from '../../services/rtcObservability'
 import { observe, reportFailure } from '../../services/observability'
@@ -59,8 +60,12 @@ interface LiveControlsProps {
   popoutActive: boolean
   fullscreenActive: boolean
   pipSupported: boolean
-  portalTarget: Element | null
+  theater: boolean
+  onTheaterToggle: () => void
+  onCallMenu: (point: ContextMenuPoint) => void
   watching: boolean
+  mutedLocally: boolean
+  onMuteToggle: () => void
 }
 
 const LiveAudioControls = ({
@@ -78,11 +83,18 @@ const LiveAudioControls = ({
   popoutActive,
   fullscreenActive,
   pipSupported,
-  portalTarget,
+  theater,
+  onTheaterToggle,
+  onCallMenu,
   watching,
+  mutedLocally,
+  onMuteToggle,
 }: LiveControlsProps) => {
   const [volume, setVolume] = useParticipantVolume(live.participantIdentity, 'screen')
-  const [mutedLocally, setMutedLocally] = useState(false)
+  const run = (action: () => void) => () => {
+    onClose()
+    action()
+  }
 
   return (
     <>
@@ -96,65 +108,52 @@ const LiveAudioControls = ({
         />
       )}
 
-      {open && portalTarget && createPortal(
-        <>
-          <button aria-label="Fechar controles da transmissão" className="context-menu-backdrop" onClick={onClose} type="button" />
-          <div
-            aria-label="Controles da transmissão"
-            className="context-menu live-controls-popover"
-            onContextMenu={(event) => event.preventDefault()}
-            role="dialog"
-            style={point ? { left: point.x, right: 'auto', top: point.y } : undefined}
-          >
-            <header>
-              <div>
-                <small>TRANSMISSÃO</small>
-                <strong>{live.participantName}</strong>
-              </div>
-              <button aria-label="Fechar controles da transmissão" className="icon-button" onClick={onClose} type="button">
-                <Icon name="x" />
-              </button>
-            </header>
-
-            {live.isLocal ? (
-              <p>{live.hasAudio ? 'Áudio da tela no ar com proteção anti-retorno.' : 'Esta transmissão está sem áudio compartilhado.'}</p>
-            ) : !watching ? (
-              <p>Vídeo e áudio desconectados para você. Esta transmissão não está consumindo sua banda.</p>
-            ) : live.audioTrack ? (
-              <div className="live-controls-popover__section">
-                <div>
-                  <span>Áudio só para você</span>
-                  <small>Volume independente da voz</small>
-                </div>
-                <VolumeControl
-                  label={`Volume da transmissão de ${live.participantName}`}
-                  muted={mutedLocally || live.muted}
-                  onChange={setVolume}
-                  onMuteToggle={() => setMutedLocally((current) => !current)}
-                  value={volume}
-                />
-              </div>
-            ) : live.hasAudio ? (
-              <p>Reconectando à faixa de áudio compartilhada…</p>
-            ) : (
-              <p>Essa transmissão chegou sem uma faixa de áudio compartilhada.</p>
-            )}
-
-            <div className="live-controls-popover__actions">
-              {!live.isLocal && (
-                <button className="live-controls-popover__subscription" onClick={() => { onClose(); onWatchingChange(!watching) }} type="button"><Icon name={watching ? 'eyeOff' : 'eye'} /><span>{watching ? 'Parar de assistir' : 'Assistir transmissão'}</span></button>
-              )}
-              {watching && live.videoTrack && (
-                <>
-                  <button disabled={!pipSupported} onClick={() => { onClose(); onPictureInPicture() }} type="button"><Icon name="pip" /><span>{pipActive ? 'Fechar PiP' : 'Picture-in-Picture'}</span></button>
-                  <button onClick={() => { onClose(); onPopout() }} type="button"><Icon name="popout" /><span>{popoutActive ? 'Fechar janela' : 'Janela separada'}</span></button>
-                  <button onClick={() => { onClose(); onFullscreen() }} type="button"><Icon name={fullscreenActive ? 'collapse' : 'expand'} /><span>{fullscreenActive ? 'Sair da tela cheia' : 'Tela cheia'}</span></button>
-                </>
-              )}
-            </div>
-          </div>
-        </>,
-        portalTarget,
+      {open && point && (
+        <ActionMenu
+          label={`Opções da transmissão de ${live.participantName}`}
+          leading={<span className="action-menu__avatar"><Icon name="screen" /></span>}
+          onClose={onClose}
+          point={point}
+          subtitle={watching ? (live.hasAudio ? 'Transmitindo com áudio' : 'Transmitindo sem áudio') : 'Você parou de assistir'}
+          title={live.isLocal ? 'Sua tela' : live.participantName}
+        >
+          {!live.isLocal && watching && live.hasAudio && (
+            <>
+              <ActionMenuVolume
+                label={`Volume da transmissão de ${live.participantName}`}
+                muted={mutedLocally || live.muted}
+                onChange={(next) => {
+                  if (mutedLocally) onMuteToggle()
+                  setVolume(next)
+                }}
+                onMuteToggle={onMuteToggle}
+                value={volume}
+              />
+              <hr />
+            </>
+          )}
+          {watching && live.videoTrack && (
+            <>
+              <ActionMenuItem hint="2 cliques" icon={fullscreenActive ? 'collapse' : 'expand'} label={fullscreenActive ? 'Sair da tela cheia' : 'Tela cheia'} onClick={run(onFullscreen)} />
+              {!fullscreenActive && <ActionMenuItem active={theater} icon="theater" label={theater ? 'Sair do modo cinema' : 'Modo cinema'} onClick={run(onTheaterToggle)} />}
+              {pipSupported && <ActionMenuItem active={pipActive} icon="pip" label={pipActive ? 'Fechar miniatura' : 'Miniatura flutuante'} onClick={run(onPictureInPicture)} />}
+              <ActionMenuItem active={popoutActive} icon="popout" label={popoutActive ? 'Fechar janela separada' : 'Janela separada'} onClick={run(onPopout)} />
+            </>
+          )}
+          {!live.isLocal && (
+            <>
+              {watching && live.videoTrack && <hr />}
+              <ActionMenuItem
+                detail={watching ? 'Economiza sua internet' : undefined}
+                icon={watching ? 'eyeOff' : 'eye'}
+                label={watching ? 'Parar de assistir' : 'Assistir transmissão'}
+                onClick={run(() => onWatchingChange(!watching))}
+              />
+            </>
+          )}
+          <hr />
+          <ActionMenuItem detail="Convidar, transmitir tela e mais" icon="more" label="Opções da call" onClick={run(() => onCallMenu(point))} />
+        </ActionMenu>
       )}
     </>
   )
@@ -168,6 +167,9 @@ interface ScreenShareStageProps {
   screenOutputId: string
   galleryLayout: GalleryLayoutMode
   onParticipantMenu: (participantId: string, point: ContextMenuPoint) => void
+  theater: boolean
+  onTheaterToggle: () => void
+  onCallMenu: (point: ContextMenuPoint) => void
 }
 
 export const ScreenShareStage = ({
@@ -178,6 +180,9 @@ export const ScreenShareStage = ({
   screenOutputId,
   galleryLayout,
   onParticipantMenu,
+  theater,
+  onTheaterToggle,
+  onCallMenu,
 }: ScreenShareStageProps) => {
   const [selectedId, setSelectedId] = useState('')
   const [controlsOpen, setControlsOpen] = useState(false)
@@ -193,15 +198,10 @@ export const ScreenShareStage = ({
   const [popoutActive, setPopoutActive] = useState(false)
   const [fullscreenActive, setFullscreenActive] = useState(false)
   const [stageError, setStageError] = useState('')
+  const [mutedIds, setMutedIds] = useState<Set<string>>(new Set())
 
   const openControlsAt = (x: number, y: number) => {
-    const menuWidth = 328
-    const menuHeight = 284
-    const dockClearance = window.innerWidth > 720 ? 96 : 76
-    setControlsPoint({
-      x: Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - menuHeight - dockClearance)),
-    })
+    setControlsPoint({ x, y })
     setControlsOpen(true)
   }
 
@@ -243,6 +243,17 @@ export const ScreenShareStage = ({
       }
     }
   }, [lives])
+
+  const [volume, setVolume] = useParticipantVolume(selectedLive?.participantIdentity ?? '', 'screen')
+  const mutedLocally = Boolean(selectedLive && mutedIds.has(selectedLive.id))
+  const toggleLocalMute = () => {
+    if (!selectedLive) return
+    setMutedIds((current) => {
+      const next = new Set(current)
+      if (!next.delete(selectedLive.id)) next.add(selectedLive.id)
+      return next
+    })
+  }
 
   const closePopout = useCallback((shouldCloseWindow = true) => {
     const popup = popoutWindowRef.current
@@ -399,6 +410,20 @@ export const ScreenShareStage = ({
     }
   }
 
+  const canAdjustVolume = Boolean(
+    selectedLive && !selectedLive.isLocal && watchingSelectedLive && selectedLive.hasAudio,
+  )
+  const player = useStreamPlayer({
+    canAdjustVolume,
+    muted: mutedLocally,
+    onFullscreen: () => {
+      if (watchingSelectedLive && selectedLive?.videoTrack) void toggleFullscreen()
+    },
+    onUnmute: toggleLocalMute,
+    onVolumeChange: setVolume,
+    volume,
+  })
+
   if (!selectedLive) {
     return (
       <ParticipantGallery
@@ -412,45 +437,6 @@ export const ScreenShareStage = ({
 
   return (
     <section className="stream-stage" ref={stageRef}>
-      <div className="stream-stage__topbar">
-        <div className="stream-stage__identity">
-          <span className="live-badge"><i /> AO VIVO</span>
-          <strong>{selectedLive.participantName}</strong>
-        </div>
-        <div className="stream-stage__actions">
-          {watchingSelectedLive && !selectedLive.hasAudio && (
-            <span className="live-audio-state" title="Transmissão sem áudio"><Icon name="volumeOff" /></span>
-          )}
-          {!selectedLive.isLocal && (
-            <button
-              aria-label={watchingSelectedLive ? 'Parar de assistir transmissão' : 'Assistir transmissão'}
-              className={`icon-button ${!watchingSelectedLive ? 'icon-button--paused' : ''}`}
-              onClick={() => changeWatching(!watchingSelectedLive)}
-              title={watchingSelectedLive ? 'Desconectar vídeo e áudio desta live' : 'Reconectar à transmissão'}
-              type="button"
-            >
-              <Icon name={watchingSelectedLive ? 'eyeOff' : 'eye'} />
-            </button>
-          )}
-          <button
-            aria-label="Abrir controles da transmissão"
-            className={`icon-button ${controlsOpen ? 'icon-button--active' : ''}`}
-            onClick={() => {
-              setControlsPoint(null)
-              setControlsOpen((current) => !current)
-            }}
-            onContextMenu={(event) => {
-              event.preventDefault()
-              openControlsAt(event.clientX, event.clientY)
-            }}
-            title="Controles da transmissão"
-            type="button"
-          >
-            <Icon name="controls" />
-          </button>
-        </div>
-      </div>
-
       {stageError && (
         <div className="stream-stage__message" role="alert">
           <Icon name="warning" />
@@ -463,6 +449,8 @@ export const ScreenShareStage = ({
         key={selectedLive.id}
         deafened={deafened}
         live={selectedLive}
+        mutedLocally={mutedLocally}
+        onMuteToggle={toggleLocalMute}
         onClose={() => setControlsOpen(false)}
         onFullscreen={() => void toggleFullscreen()}
         onPictureInPicture={() => void togglePictureInPicture()}
@@ -474,40 +462,21 @@ export const ScreenShareStage = ({
         pipActive={pipActive}
         pipSupported={pipSupported}
         popoutActive={popoutActive}
-        portalTarget={
-          typeof document === 'undefined'
-            ? null
-            : fullscreenActive && stageRef.current
-              ? stageRef.current
-              : document.body
-        }
+        onCallMenu={onCallMenu}
+        onTheaterToggle={onTheaterToggle}
+        theater={theater}
         screenOutputId={screenOutputId}
         watching={watchingSelectedLive}
       />
 
-      {lives.length > 1 && (
-        <div className="live-switcher" aria-label="Escolher transmissão">
-          {lives.map((live) => (
-            <button
-              className={`${live.id === selectedLive.id ? 'is-active' : ''} ${!live.isLocal && !live.subscribed ? 'is-paused' : ''}`}
-              key={live.id}
-              onClick={() => setSelectedId(live.id)}
-              type="button"
-            >
-              <i /> {live.participantName}{!live.isLocal && !live.subscribed ? ' · pausada' : ''}
-            </button>
-          ))}
-        </div>
-      )}
-
       <div className="stream-stage__content">
         <div
-          className="stream-stage__video"
+          className={`stream-stage__video ${player.visible || controlsOpen || !watchingSelectedLive ? 'is-active' : ''}`}
           onContextMenu={(event) => {
             event.preventDefault()
             openControlsAt(event.clientX, event.clientY)
           }}
-          title="Botão direito para controles da transmissão"
+          {...player.handlers}
         >
           {watchingSelectedLive && selectedLive.videoTrack ? (
             <VideoRenderer track={selectedLive.videoTrack} videoRef={videoRef} local={selectedLive.isLocal} publicationId={selectedLive.videoPublication?.trackSid} />
@@ -515,7 +484,7 @@ export const ScreenShareStage = ({
             <div className="stream-stage__subscription-state" role="status">
               <span className="spinner" />
               <strong>Conectando à transmissão</strong>
-              <small>Pedindo os tracks de vídeo e áudio ao LiveKit…</small>
+              <small>Buscando vídeo e áudio…</small>
             </div>
           ) : (
             <div className="stream-stage__subscription-state stream-stage__subscription-state--paused">
@@ -523,6 +492,108 @@ export const ScreenShareStage = ({
               <strong>Transmissão desconectada</strong>
               <small>Você continua na call, mas não recebe vídeo nem áudio desta live.</small>
               <button onClick={() => changeWatching(true)} type="button"><Icon name="eye" /> Assistir transmissão</button>
+            </div>
+          )}
+
+          <div className="stream-player__top">
+            {lives.length > 1 ? (
+              <div aria-label="Escolher transmissão" className="stream-player__switcher" role="group">
+                {lives.map((live) => (
+                  <button
+                    aria-pressed={live.id === selectedLive.id}
+                    className={`${live.id === selectedLive.id ? 'is-active' : ''} ${!live.isLocal && !live.subscribed ? 'is-paused' : ''}`}
+                    key={live.id}
+                    onClick={() => setSelectedId(live.id)}
+                    type="button"
+                  >
+                    <i /> {live.isLocal ? 'Sua tela' : live.participantName}{!live.isLocal && !live.subscribed ? ' · pausada' : ''}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="stream-player__identity">
+                <span className="live-badge"><i /> Ao vivo</span>
+                <strong>{selectedLive.isLocal ? 'Sua tela' : selectedLive.participantName}</strong>
+              </div>
+            )}
+          </div>
+
+          {player.hud && (
+            <output className="stream-player__hud">
+              <Icon name={volume === 0 ? 'volumeOff' : 'audio'} /> {Math.round(volume * 100)}%
+            </output>
+          )}
+
+          {watchingSelectedLive && (
+            <div className="stream-player__bar">
+              {canAdjustVolume ? (
+                <VolumeControl
+                  label={`Volume da transmissão de ${selectedLive.participantName}`}
+                  muted={mutedLocally || selectedLive.muted}
+                  onChange={(next) => {
+                    if (mutedLocally) toggleLocalMute()
+                    setVolume(next)
+                  }}
+                  onMuteToggle={toggleLocalMute}
+                  value={volume}
+                />
+              ) : (
+                <span className="stream-player__note">
+                  <Icon name={selectedLive.hasAudio ? 'audio' : 'volumeOff'} />
+                  {selectedLive.hasAudio ? 'Áudio da tela no ar' : 'Sem áudio da tela'}
+                </span>
+              )}
+              <div className="stream-player__actions">
+                {!selectedLive.isLocal && (
+                  <button aria-label="Parar de assistir" data-tip="Parar de assistir" onClick={() => changeWatching(false)} type="button">
+                    <Icon name="eyeOff" />
+                  </button>
+                )}
+                {selectedLive.videoTrack && (
+                  <>
+                    {pipSupported && (
+                      <button
+                        aria-label={pipActive ? 'Fechar miniatura' : 'Assistir em miniatura'}
+                        className="stream-player__wide"
+                        data-tip={pipActive ? 'Fechar miniatura' : 'Miniatura'}
+                        onClick={() => void togglePictureInPicture()}
+                        type="button"
+                      >
+                        <Icon name="pip" />
+                      </button>
+                    )}
+                    <button
+                      aria-label={popoutActive ? 'Fechar janela separada' : 'Abrir em janela separada'}
+                      className="stream-player__wide"
+                      data-tip={popoutActive ? 'Fechar janela' : 'Janela separada'}
+                      onClick={togglePopout}
+                      type="button"
+                    >
+                      <Icon name="popout" />
+                    </button>
+                    {!fullscreenActive && (
+                      <button
+                        aria-label="Modo cinema"
+                        aria-pressed={theater}
+                        className="stream-player__wide"
+                        data-tip={theater ? 'Sair do modo cinema' : 'Modo cinema'}
+                        onClick={onTheaterToggle}
+                        type="button"
+                      >
+                        <Icon name="theater" />
+                      </button>
+                    )}
+                    <button
+                      aria-label={fullscreenActive ? 'Sair da tela cheia' : 'Tela cheia'}
+                      data-tip={fullscreenActive ? 'Sair da tela cheia' : 'Tela cheia'}
+                      onClick={() => void toggleFullscreen()}
+                      type="button"
+                    >
+                      <Icon name={fullscreenActive ? 'collapse' : 'expand'} />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>

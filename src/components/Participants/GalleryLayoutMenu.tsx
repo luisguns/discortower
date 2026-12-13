@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
 import type { ContextMenuPoint, GalleryLayoutMode } from '../../types'
+import { ActionMenu } from '../ui/ActionMenu'
 import { Icon } from '../ui/Icon'
 
 const options: Array<{
@@ -29,39 +29,16 @@ export const GalleryLayoutMenu = ({
   point: ContextMenuPoint
   onChange: (layout: GalleryLayoutMode) => void
   onClose: () => void
-}) => {
-  const menuWidth = 310
-  const menuHeight = 196
-  const left = Math.max(8, Math.min(point.x, window.innerWidth - menuWidth - 8))
-  const top = Math.max(8, Math.min(point.y, window.innerHeight - menuHeight - 8))
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [onClose])
-
-  return (
-    <>
-      <button
-        aria-label="Fechar opções de layout"
-        className="context-menu-backdrop"
-        onClick={onClose}
-        type="button"
-      />
-      <section
-        aria-label="Layout da galeria"
-        className="context-menu gallery-layout-menu"
-        onContextMenu={(event) => event.preventDefault()}
-        role="dialog"
-        style={{ left, top }}
+}) => (
+      <ActionMenu
+        className="gallery-layout-menu"
+        label="Organização das câmeras"
+        leading={<span className="action-menu__avatar"><Icon name="layout" /></span>}
+        onClose={onClose}
+        point={point}
+        subtitle="Só muda para você"
+        title="Organizar câmeras"
       >
-        <header>
-          <span className="context-menu__avatar"><Icon name="layout" /></span>
-          <span><strong>Layout da galeria</strong><small>Preferência só deste navegador</small></span>
-        </header>
         <div aria-label="Escolher layout" className="gallery-layout-menu__options" role="radiogroup">
           {options.map((option) => (
             <button
@@ -81,7 +58,5 @@ export const GalleryLayoutMenu = ({
             </button>
           ))}
         </div>
-      </section>
-    </>
-  )
-}
+      </ActionMenu>
+)

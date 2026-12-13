@@ -22,6 +22,7 @@ const SHORTCUT_BINDINGS_KEY = 'ford-kall:shortcut-bindings'
 const ACTIVITY_SHARING_KEY = 'ford-kall:activity-sharing'
 
 export const MAX_PARTICIPANT_VOLUME = 4
+export const DEFAULT_VOICE_VOLUME = 0.8
 export const PARTICIPANT_VOLUME_EVENT = 'ford-kall:participant-volume'
 
 const safeRead = (key: string): string | null => {
@@ -97,7 +98,7 @@ export const getParticipantVolume = (participantName: string, channel: AudioChan
     ? Math.min(MAX_PARTICIPANT_VOLUME, Math.max(0, volume))
     : channel === 'screen'
       ? 0.85
-      : 0.8
+      : DEFAULT_VOICE_VOLUME
 }
 
 export const saveParticipantVolume = (

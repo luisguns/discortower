@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ChatMessage } from '../../types'
 import { MAX_CHAT_IMAGE_SIZE } from '../../hooks/useRoomChat'
+import { useSwipeDown } from '../../hooks/useSwipeDown'
 import { Icon } from '../ui/Icon'
 import { ProfileAvatar } from '../ui/ProfileAvatar'
 import { StyledProfileName } from '../ui/StyledProfileName'
@@ -45,9 +46,11 @@ export const ChatPanel = ({
     setSending(false)
   }
 
+  const swipe = useSwipeDown(onClose)
+
   return (
-    <aside aria-hidden={!open} aria-label="Chat da call" className={`chat-panel ${open ? 'is-open' : ''}`}>
-      <header>
+    <aside aria-hidden={!open} aria-label="Chat da call" className={`chat-panel ${open ? 'is-open' : ''}`} onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}>
+      <header {...swipe}>
         <div><Icon name="chat" /><span><strong>Chat da call</strong><small>Só quem está online recebe</small></span></div>
         <button aria-label="Fechar chat" className="icon-button" onClick={onClose} type="button"><Icon name="x" /></button>
       </header>
