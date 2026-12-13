@@ -1,4 +1,5 @@
 import { recordAudioEvent } from '../../services/audioDiagnostics'
+import { applyRemoteVolume } from '../../services/remoteVolume'
 import { useEffect, useRef } from 'react'
 import type { RemoteAudioTrack } from '@gunns-dev/control-tower-client'
 
@@ -39,7 +40,7 @@ export const RemoteAudioRenderer = ({
 
     const shouldMute = deafened || muted
     const effectiveVolume = shouldMute ? 0 : volume
-    track.setVolume(effectiveVolume)
+    applyRemoteVolume(track, effectiveVolume)
     if (!shouldMute) void element.play().then(() => { track.reportPlaybackStatus?.(true); recordAudioEvent('playback-started') }).catch(() => { track.reportPlaybackStatus?.(false); recordAudioEvent('playback-blocked') })
   }, [deafened, muted, track, volume])
 
